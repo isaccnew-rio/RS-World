@@ -112,7 +112,7 @@ Detalle completo en [`CHANGELOG.md`](CHANGELOG.md).
 RS-World/
 ├── rs_world/                        # Carpeta raíz ASCII compatible con plugins.qgis.org
 │   ├── __init__.py                  # Punto de entrada classFactory y bootstrap de ee_plugin
-│   ├── metadata.txt                 # Metadatos oficiales QGIS (v2.2.0, GPL-3.0+, changelog)
+│   ├── metadata.txt                 # Metadatos oficiales QGIS (v2.3.0, GPL-3.0+, changelog)
 │   ├── plugin.py                    # Integración con barra de herramientas y menú Ráster
 │   ├── icon.svg / icon.png          # Icono GeoAI 64-D
 │   ├── LICENSE                      # Licencia GNU GPL v3.0+ sin extensión
@@ -165,7 +165,7 @@ Para ejecutar la suite de verificación técnica usando el entorno Python nativo
 ## Cómo citar este software
 
 ### APA
-> Inca, P. / Geo-DASST. (2026). *RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS* (Versión 2.2.0) [Software]. GitHub. https://github.com/isaccnew-rio/RS-World
+> Inca, P. / Geo-DASST. (2026). *RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS* (Versión 2.3.0) [Software]. GitHub. https://github.com/isaccnew-rio/RS-World
 
 ### BibTeX
 ```bibtex
@@ -173,7 +173,7 @@ Para ejecutar la suite de verificación técnica usando el entorno Python nativo
   author       = {Inca, Pedro and {Geo-DASST}},
   title        = {{RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS}},
   year         = {2026},
-  version      = {2.2.0},
+  version      = {2.3.0},
   url          = {https://github.com/isaccnew-rio/RS-World},
   license      = {GPL-3.0-or-later}
 }

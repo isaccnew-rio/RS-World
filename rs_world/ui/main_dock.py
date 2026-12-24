@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Panel acoplable (QDockWidget) de RS World (Remote Sensing World) — 100 % Satellite Embeddings.
 
-v2.1.0:
+v2.3.0:
 - Ejecución asíncrona en segundo plano (QThread) para evitar que QGIS se congele.
-- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.1.0`.
+- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.0`.
 - Pestaña 5 (Cambios) con umbrales calibrados (0.08 coseno / 0.35 euclidiana) y auto-umbral P95.
 """
 

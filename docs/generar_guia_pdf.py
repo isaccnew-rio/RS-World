@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Generador de la Guía de Usuario Completa en PDF de RS World (v2.1.0)."""
+"""Generador de la Guía de Usuario Completa en PDF de RS World (v2.3.0)."""
 
 import os
 import tempfile
@@ -804,7 +804,7 @@ def build_pdf():
         story.append(
             _callout(
                 "<b>APA:</b> Inca, P. / Geo-DASST. (2026). <i>RS World (Remote Sensing World): Suite GeoAI para Google "
-                "Satellite Embeddings en QGIS</i> (Versión 2.1.0) [Software]. GitHub. "
+                "Satellite Embeddings en QGIS</i> (Versión 2.3.0) [Software]. GitHub. "
                 "https://github.com/isaccnew-rio/RS-World<br/><br/>"
                 "<b>Licencia del software:</b> GNU General Public License v3.0 o posterior (GPL-3.0-or-later).<br/>"
                 "<b>Licencia de los datos:</b> AlphaEarth Foundations (Google DeepMind / GEE) bajo CC-BY 4.0.",
