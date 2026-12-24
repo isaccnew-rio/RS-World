@@ -14,7 +14,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
-from .aoi_manager import AOIResult
+from .aoi_manager import AOIResult, qgs_geom_to_2d_geojson
 from .embedding_core import EMBEDDING_BANDS, build_annual_mosaic
 from .gee_manager import GEEManager
 
@@ -114,7 +114,15 @@ def _extract_labeled_features_4326(
             geom_copy.transform(xform)
         if geom_copy.isEmpty():
             continue
-        raw_items.append((json.loads(geom_copy.asJson()), label))
+        raw_items.append(
+            (
+                qgs_geom_to_2d_geojson(
+                    geom_copy,
+                    force_polygon=(layer.geometryType() == QgsWkbTypes.PolygonGeometry),
+                ),
+                label,
+            )
+        )
 
     unique_labels = sorted({lbl for _, lbl in raw_items})
     if len(unique_labels) < 2:

@@ -115,6 +115,7 @@ class GEEManager:
         self._ee = None
         self._project_id: str = ""
         self._last_error: str = ""
+        self._initialized: bool = False
 
     def ensure_ee_imported(self):
         """Importa y retorna el módulo `ee`."""
@@ -195,10 +196,21 @@ class GEEManager:
         return self._last_error
 
     def is_initialized(self) -> bool:
-        """Comprueba si `ee` ya tiene credenciales inicializadas en la sesión actual."""
+        """Comprueba si `ee` ya está inicializado (compatible con earthengine-api v0.1.x y v1.x+)."""
         try:
             ee = self.ensure_ee_imported()
-            return getattr(ee.data, "_credentials", None) is not None
+            if hasattr(ee.data, "is_initialized"):
+                return bool(ee.data.is_initialized())
+            if getattr(ee.data, "_credentials", None) is not None:
+                return True
+            if hasattr(ee.data, "_get_state"):
+                state = ee.data._get_state()
+                if (
+                    getattr(state, "credentials", None) is not None
+                    or getattr(state, "initialized", False)
+                ):
+                    return True
+            return bool(self._initialized)
         except Exception:
             return False
 
@@ -226,10 +238,12 @@ class GEEManager:
         try:
             if proj:
                 ee.Initialize(project=proj)
+                self._initialized = True
                 self.save_project(proj)
                 return True, f"Conectado a GEE ({proj})"
             else:
                 ee.Initialize()
+                self._initialized = True
                 self._project_id = str(getattr(ee.data, "_project", "") or "")
                 return True, "Conectado a GEE"
         except Exception as exc:
@@ -390,6 +404,7 @@ class GEEManager:
             ee.Initialize(project=proj)
             # Comprobación ligera de conectividad
             ee.Number(1).getInfo()
+            self._initialized = True
             self.save_project(proj)
             self._last_error = ""
             return True, f"Conectado a GEE ({proj})"

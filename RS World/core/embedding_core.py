@@ -29,7 +29,7 @@ from qgis.core import (
 )
 from qgis.PyQt.QtGui import QColor
 
-from .aoi_manager import AOIResult
+from .aoi_manager import AOIResult, qgs_geom_to_2d_geojson
 from .gee_manager import GEEManager
 
 EMBEDDING_COLLECTION = "GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL"
@@ -142,7 +142,12 @@ def extract_geometries_4326(
             geom_copy.transform(xform)
         if geom_copy.isEmpty():
             continue
-        geojsons.append(json.loads(geom_copy.asJson()))
+        geojsons.append(
+            qgs_geom_to_2d_geojson(
+                geom_copy,
+                force_polygon=(gtype == QgsWkbTypes.PolygonGeometry),
+            )
+        )
 
     if not geojsons:
         raise ValueError(

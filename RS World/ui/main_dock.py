@@ -155,7 +155,7 @@ class RSWorldDock(QDockWidget):
         sub.setStyleSheet("color: #38bdf8; font-size: 8.5pt;")
         sub.setWordWrap(True)
 
-        author = QLabel("Autor: Pedro Inca / Geo-DASST  •  v2.0.0")
+        author = QLabel("Autor: Pedro Inca / Geo-DASST  •  v2.0.1")
         author.setStyleSheet("color: #94a3b8; font-size: 7.8pt;")
 
         layout.addWidget(title)

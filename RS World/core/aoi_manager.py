@@ -27,6 +27,50 @@ MODE_VECTOR = "vector"
 AOI_PREVIEW_NAME = "Área_de_Estudio_AOI"
 
 
+def _flatten_coords_2d(coords):
+    """Recorta recursivamente coordenadas [x, y, ...] a pares 2D [x, y] para GeoJSON de GEE."""
+    if isinstance(coords, (list, tuple)) and coords:
+        if isinstance(coords[0], (int, float)):
+            return [float(coords[0]), float(coords[1])]
+        return [_flatten_coords_2d(item) for item in coords]
+    return coords
+
+
+def qgs_geom_to_2d_geojson(geom: QgsGeometry, force_polygon: bool = False) -> dict:
+    """Convierte una geometría QGIS (incluyendo Z/ZM/Curved/Collection) a GeoJSON 2D válido para ee.Geometry."""
+    g = QgsGeometry(geom)
+    if g.isEmpty():
+        raise ValueError("La geometría está vacía.")
+
+    if QgsWkbTypes.isCurvedType(g.wkbType()) and g.constGet() is not None:
+        g = QgsGeometry(g.constGet().segmentize())
+
+    if g.constGet() is not None:
+        abs_geom = g.get()
+        if abs_geom is not None:
+            abs_geom.dropZValue()
+            abs_geom.dropMValue()
+
+    if not g.isGeosValid():
+        g = g.makeValid()
+
+    flat_type = QgsWkbTypes.flatType(g.wkbType())
+    if force_polygon and (
+        g.type() != QgsWkbTypes.PolygonGeometry
+        or flat_type == QgsWkbTypes.GeometryCollection
+    ):
+        g = g.convertToType(QgsWkbTypes.PolygonGeometry, True)
+
+    geojson = json.loads(g.asJson())
+    if "coordinates" in geojson:
+        geojson["coordinates"] = _flatten_coords_2d(geojson["coordinates"])
+    elif geojson.get("type") == "GeometryCollection" and "geometries" in geojson:
+        for sub in geojson["geometries"]:
+            if "coordinates" in sub:
+                sub["coordinates"] = _flatten_coords_2d(sub["coordinates"])
+    return geojson
+
+
 @dataclass
 class AOIResult:
     """Representación unificada del área de estudio en CRS fuente y EPSG:4326."""
@@ -53,6 +97,12 @@ class AOIResult:
             )
 
         geom = QgsGeometry(self.geometry_4326)
+        if geom.constGet() is not None:
+            abs_geom = geom.get()
+            if abs_geom is not None:
+                abs_geom.dropZValue()
+                abs_geom.dropMValue()
+
         if geom.isMultipart():
             n_verts = sum(len(ring) for poly in geom.asMultiPolygon() for ring in poly)
         else:
@@ -60,8 +110,15 @@ class AOIResult:
 
         if n_verts > max_vertices:
             geom = geom.simplify(0.0001)  # ~11 m en EPSG:4326
+            n_verts2 = (
+                sum(len(ring) for poly in geom.asMultiPolygon() for ring in poly)
+                if geom.isMultipart()
+                else sum(len(ring) for ring in geom.asPolygon())
+            )
+            if n_verts2 > max_vertices:
+                geom = geom.simplify(0.0003)  # ~33 m en EPSG:4326
 
-        geojson = json.loads(geom.asJson())
+        geojson = qgs_geom_to_2d_geojson(geom, force_polygon=True)
         return ee_module.Geometry(geojson)
 
     def to_crs_geometry(

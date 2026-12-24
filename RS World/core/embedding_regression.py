@@ -23,7 +23,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
-from .aoi_manager import AOIResult
+from .aoi_manager import AOIResult, qgs_geom_to_2d_geojson
 from .embedding_core import EMBEDDING_BANDS, build_annual_mosaic
 from .gee_manager import GEEManager
 
@@ -255,7 +255,10 @@ class StationRegressionProcessor:
                     "lon": float(centroid.x()),
                     "lat": float(centroid.y()),
                     "value": val,
-                    "geojson": json.loads(geom_copy.asJson()),
+                    "geojson": qgs_geom_to_2d_geojson(
+                        geom_copy,
+                        force_polygon=(layer.geometryType() == QgsWkbTypes.PolygonGeometry),
+                    ),
                     "is_point": layer.geometryType() == QgsWkbTypes.PointGeometry,
                 }
             )

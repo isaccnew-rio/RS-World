@@ -161,7 +161,7 @@ def run_tests() -> None:
         cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
         assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
-        assert cfg.get("general", "version") == "2.0.0"
+        assert cfg.get("general", "version") == "2.0.1"
         assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
         print("[OK] metadata.txt y limpieza LST verificados")
 
@@ -281,7 +281,26 @@ def run_tests() -> None:
         # 5. Serialización real en GEE para todos los módulos
         ok_gee, msg_gee = gee_mgr.try_silent_init()
         if ok_gee:
-            aoi_ee = aoi_geo.to_ee_geometry(ee)
+            assert gee_mgr.is_initialized() is True, "is_initialized() debe ser True tras try_silent_init()"
+            # Probar vector AOI con coordenadas 3D/4D MultiPolygonZM (caso real de shapefiles)
+            zm_layer = QgsVectorLayer("MultiPolygonZM?crs=EPSG:4326", "area_zm", "memory")
+            zm_feat = QgsFeature()
+            zm_feat.setGeometry(
+                QgsGeometry.fromWkt(
+                    "MultiPolygonZM (((-78.70 -1.73 2750 1, -78.55 -1.73 2750 1, "
+                    "-78.55 -1.60 2750 1, -78.70 -1.60 2750 1, -78.70 -1.73 2750 1)))"
+                )
+            )
+            zm_layer.dataProvider().addFeatures([zm_feat])
+            zm_layer.updateExtents()
+            aoi_zm = aoi_mod.AOIManager.from_vector_layer(zm_layer)
+
+            emb_core = core_mod.EmbeddingCoreProcessor(gee_mgr)
+            rgb_layer = emb_core.load_rgb_preview(aoi_zm, year=2024)
+            assert rgb_layer is not None and rgb_layer.isValid(), "load_rgb_preview() con MultiPolygonZM falló"
+            print(f"[OK] load_rgb_preview() live con MultiPolygonZM OK ({rgb_layer.name()})")
+
+            aoi_ee = aoi_zm.to_ee_geometry(ee)
             emb24, _ = core_mod.build_annual_mosaic(ee, 2024, aoi_ee, check_size=False)
             emb19, _ = core_mod.build_annual_mosaic(ee, 2019, aoi_ee, check_size=False)
             uv = core_mod.normalize_vector(X[0].tolist())
