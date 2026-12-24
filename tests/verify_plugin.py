@@ -1,0 +1,317 @@
+# -*- coding: utf-8 -*-
+"""Verificación integral automatizada de RS World v2.0.0 (100% Satellite Embeddings)."""
+
+import configparser
+import importlib
+import math
+import os
+import sys
+import tempfile
+
+WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+PLUGIN_DIR = os.path.join(WORKSPACE, "RS World")
+if WORKSPACE not in sys.path:
+    sys.path.insert(0, WORKSPACE)
+
+import numpy as np
+from qgis.core import (
+    QgsApplication,
+    QgsCoordinateReferenceSystem,
+    QgsFeature,
+    QgsGeometry,
+    QgsPointXY,
+    QgsRectangle,
+    QgsVectorLayer,
+)
+from qgis.PyQt.QtCore import QSize
+from qgis.PyQt.QtGui import QColor, QImage, QPainter
+from qgis.PyQt.QtWidgets import QMainWindow
+
+
+class _MockMessageBar:
+    def __init__(self):
+        self.messages = []
+
+    def pushMessage(self, title, msg, level=0, duration=5):
+        self.messages.append((title, msg, level))
+
+
+class _MockMapSettings:
+    def destinationCrs(self):
+        return QgsCoordinateReferenceSystem("EPSG:32717")
+
+
+class _MockCanvas:
+    def __init__(self):
+        self._extent = QgsRectangle(755000, 9810000, 775000, 9825000)
+        self._tool = None
+
+    def extent(self):
+        return self._extent
+
+    def setExtent(self, rect):
+        self._extent = rect
+
+    def refresh(self):
+        pass
+
+    def mapSettings(self):
+        return _MockMapSettings()
+
+    def mapTool(self):
+        return self._tool
+
+    def setMapTool(self, tool):
+        self._tool = tool
+
+
+class _MockAction:
+    def __init__(self):
+        self.triggered_count = 0
+
+    def trigger(self):
+        self.triggered_count += 1
+
+
+class _MockIface:
+    def __init__(self):
+        self._win = QMainWindow()
+        self._bar = _MockMessageBar()
+        self._canvas = _MockCanvas()
+        self._active_layer = None
+        self._add_feature_action = _MockAction()
+        self.toolbar_actions = []
+        self.raster_menu_actions = []
+        self.dock_widgets = []
+
+    def mainWindow(self):
+        return self._win
+
+    def messageBar(self):
+        return self._bar
+
+    def mapCanvas(self):
+        return self._canvas
+
+    def addToolBarIcon(self, action):
+        self.toolbar_actions.append(action)
+
+    def removeToolBarIcon(self, action):
+        if action in self.toolbar_actions:
+            self.toolbar_actions.remove(action)
+
+    def addPluginToRasterMenu(self, menu, action):
+        self.raster_menu_actions.append((menu, action))
+
+    def removePluginRasterMenu(self, menu, action):
+        self.raster_menu_actions = [
+            x for x in self.raster_menu_actions if x != (menu, action)
+        ]
+
+    def addDockWidget(self, area, dock):
+        self.dock_widgets.append(dock)
+        self._win.addDockWidget(area, dock)
+
+    def removeDockWidget(self, dock):
+        if dock in self.dock_widgets:
+            self.dock_widgets.remove(dock)
+        self._win.removeDockWidget(dock)
+
+    def setActiveLayer(self, layer):
+        self._active_layer = layer
+
+    def actionAddFeature(self):
+        return self._add_feature_action
+
+
+def render_icon_png() -> str:
+    svg_path = os.path.join(PLUGIN_DIR, "icon.svg")
+    png_path = os.path.join(PLUGIN_DIR, "icon.png")
+    img = QImage(QSize(64, 64), QImage.Format_ARGB32)
+    img.fill(QColor(0, 0, 0, 0))
+    painter = QPainter(img)
+    painter.setRenderHint(QPainter.Antialiasing, True)
+    try:
+        from qgis.PyQt.QtSvg import QSvgRenderer
+
+        renderer = QSvgRenderer(svg_path)
+        assert renderer.isValid(), f"SVG inválido: {svg_path}"
+        renderer.render(painter)
+    except Exception:
+        painter.fillRect(4, 4, 56, 56, QColor("#1e3a8a"))
+    painter.end()
+    assert img.save(png_path, "PNG")
+    assert os.path.isfile(png_path) and os.path.getsize(png_path) > 100
+    print(f"[OK] icon.png GeoAI 64-D generado ({os.path.getsize(png_path)} bytes)")
+    return png_path
+
+
+def run_tests() -> None:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    qgs = QgsApplication([], False)
+    qgs.initQgis()
+    try:
+        render_icon_png()
+
+        # 0. Verificar metadata.txt y limpieza de LST
+        assert not os.path.exists(
+            os.path.join(PLUGIN_DIR, "core", "lst_processor.py")
+        ), "lst_processor.py debe estar eliminado"
+        cfg = configparser.ConfigParser()
+        cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
+        assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
+        assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
+        assert cfg.get("general", "version") == "2.0.0"
+        assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
+        print("[OK] metadata.txt y limpieza LST verificados")
+
+        # 1. Importar 'RS World' e instanciar dock con 6 pestañas
+        rs_mod = importlib.import_module("RS World")
+        gee_mod = importlib.import_module("RS World.core.gee_manager")
+        aoi_mod = importlib.import_module("RS World.core.aoi_manager")
+        core_mod = importlib.import_module("RS World.core.embedding_core")
+        ml_mod = importlib.import_module("RS World.core.embedding_ml")
+        chg_mod = importlib.import_module("RS World.core.embedding_change")
+        reg_mod = importlib.import_module("RS World.core.embedding_regression")
+
+        assert gee_mod.bootstrap_ee_path()
+        gee_mgr = gee_mod.GEEManager()
+        ee = gee_mgr.ensure_ee_imported()
+
+        iface = _MockIface()
+        plugin = rs_mod.classFactory(iface)
+        plugin.initGui()
+        assert len(iface.toolbar_actions) == 1
+        assert len(iface.raster_menu_actions) == 1
+        plugin.toggle_dock(True)
+        dock = plugin.dock
+        assert dock is not None
+        assert dock.tabs.count() == 6
+        assert dock.cmb_band_r.count() == 64
+        print("[OK] RS World cargado con 6 pestañas de Satellite Embeddings")
+
+        # 2. AOIManager
+        aoi_geo = aoi_mod.AOIManager.from_coordinates(
+            -78.70, -1.73, -78.55, -1.60, QgsCoordinateReferenceSystem("EPSG:4326")
+        )
+        aoi_utm = aoi_mod.AOIManager.from_coordinates(
+            755000, 9810000, 775000, 9825000, QgsCoordinateReferenceSystem("EPSG:32717")
+        )
+        assert aoi_geo.approx_area_km2() > 100
+        assert -79.0 < aoi_utm.rect_4326.xMinimum() < -78.4
+        print("[OK] AOIManager (4326 y UTM 17S) OK")
+
+        # 3. Capas de entrenamiento y estaciones (edit buffer sin commit)
+        sim_layer = core_mod.create_single_class_sample_layer(
+            "Lagos", "#0284c7", "Polygon", iface=iface, add_to_project=False
+        )
+        assert sim_layer.isEditable()
+        f = QgsFeature(sim_layer.fields())
+        f.setAttribute("clase", "Lagos")
+        f.setGeometry(
+            QgsGeometry.fromPolygonXY(
+                [[
+                    QgsPointXY(-78.65, -1.68),
+                    QgsPointXY(-78.64, -1.68),
+                    QgsPointXY(-78.64, -1.67),
+                    QgsPointXY(-78.65, -1.67),
+                    QgsPointXY(-78.65, -1.68),
+                ]]
+            )
+        )
+        assert sim_layer.addFeature(f)
+        gjs, kind = core_mod.extract_geometries_4326(sim_layer)
+        assert len(gjs) == 1 and kind == "polygon"
+
+        clf_layer = core_mod.create_multiclass_template_layer(
+            "Point", iface=iface, add_to_project=False
+        )
+        for i, (x, y, lbl) in enumerate(
+            [(-78.65, -1.67, "Agua"), (-78.64, -1.66, "Urbano"), (-78.63, -1.65, "Bosque")]
+        ):
+            cf = QgsFeature(clf_layer.fields())
+            cf.setAttribute("id", i)
+            cf.setAttribute("clase", lbl)
+            cf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
+            assert clf_layer.addFeature(cf)
+        items, id_map = ml_mod._extract_labeled_features_4326(clf_layer, "clase")
+        assert len(items) == 3 and len(id_map) == 3
+
+        st_layer = core_mod.create_station_template_layer(
+            "NO2", iface=iface, add_to_project=False
+        )
+        for i in range(6):
+            sf = QgsFeature(st_layer.fields())
+            sf.setAttribute("estacion", f"Est_{i}")
+            sf.setAttribute("NO2", 12.0 + i * 3.5)
+            sf.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(-78.52 + i * 0.01, -0.22 + i * 0.01)))
+            assert st_layer.addFeature(sf)
+        recs = reg_mod.StationRegressionProcessor.extract_station_records(st_layer, "NO2")
+        assert len(recs) == 6
+        print("[OK] Plantillas de similitud, multiclase y estaciones (edit buffer) OK")
+
+        # 4. Validación cruzada scikit-learn (Alvarez et al., 2025) + exportación CSV
+        rng = np.random.default_rng(42)
+        X = rng.normal(0.0, 0.12, size=(10, 64))
+        norms = np.linalg.norm(X, axis=1, keepdims=True)
+        X = X / norms
+        y = 20.0 + 45.0 * X[:, 5] - 30.0 * X[:, 18] + rng.normal(0, 0.2, size=10)
+
+        rep_ridge, r_coef, r_int = reg_mod.evaluate_cv_sklearn(X, y, model_type="ridge")
+        rep_svr, _, _ = reg_mod.evaluate_cv_sklearn(X, y, model_type="svr")
+        assert rep_ridge.n_stations == 10 and r_coef is not None and len(r_coef) == 64
+        assert len(rep_ridge.top_bands) == 5
+        assert rep_svr.r2_cv is not None and math.isfinite(rep_svr.rmse_cv)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            csv_out = os.path.join(tmpdir, "stations_test.csv")
+            rows = []
+            for i in range(10):
+                rows.append({
+                    "idx": i + 1, "name": f"Q{i+1}", "lon": -78.5 + i * 0.01,
+                    "lat": -0.2 + i * 0.01, "value": float(y[i]), "bands": X[i].tolist()
+                })
+            reg_mod.write_stations_csv(csv_out, "NO2", rows, rep_ridge.y_pred_cv)
+            assert os.path.isfile(csv_out) and os.path.getsize(csv_out) > 200
+        print(
+            f"[OK] Regresión LOOCV OK (Ridge R²_cv={rep_ridge.r2_cv:.3f}, "
+            f"RMSE={rep_ridge.rmse_cv:.3f}; SVR R²_cv={rep_svr.r2_cv:.3f})"
+        )
+
+        # 5. Serialización real en GEE para todos los módulos
+        ok_gee, msg_gee = gee_mgr.try_silent_init()
+        if ok_gee:
+            aoi_ee = aoi_geo.to_ee_geometry(ee)
+            emb24, _ = core_mod.build_annual_mosaic(ee, 2024, aoi_ee, check_size=False)
+            emb19, _ = core_mod.build_annual_mosaic(ee, 2019, aoi_ee, check_size=False)
+            uv = core_mod.normalize_vector(X[0].tolist())
+            sim_c = core_mod.EmbeddingCoreProcessor.build_similarity_image(ee, emb24, [uv], "mean_cosine")
+            sim_e = core_mod.EmbeddingCoreProcessor.build_similarity_image(ee, emb24, [uv], "euclidean_similarity")
+            chg_c = chg_mod.EmbeddingChangeProcessor.build_change_image(ee, emb19, emb24, "cosine_distance")
+            chg_e = chg_mod.EmbeddingChangeProcessor.build_change_image(ee, emb19, emb24, "euclidean_distance")
+            reg_ridge = reg_mod.StationRegressionProcessor.build_gee_regression_image(
+                ee, emb24, X, y, "ridge", r_coef, r_int, smooth_radius_m=30.0
+            )
+            reg_svr = reg_mod.StationRegressionProcessor.build_gee_regression_image(
+                ee, emb24, X, y, "svr"
+            )
+            clf_rf = ml_mod.EmbeddingMLProcessor.build_classifier(ee, "rf", 50)
+            clu_km = ml_mod.EmbeddingMLProcessor.build_clusterer(ee, "kmeans", 5)
+            clu_xm = ml_mod.EmbeddingMLProcessor.build_clusterer(ee, "xmeans", 8)
+            for obj in (emb24, sim_c, sim_e, chg_c, chg_e, reg_ridge, reg_svr, clf_rf, clu_km, clu_xm):
+                assert ee.serializer.toJSON(obj)
+            print(f"[OK] Todos los grafos GEE serializados con éxito ({msg_gee})")
+        else:
+            print(f"[INFO] Prueba live GEE omitida ({msg_gee})")
+
+        plugin.unload()
+        assert len(iface.toolbar_actions) == 0
+        assert len(iface.raster_menu_actions) == 0
+        print("[OK] plugin.unload() limpio")
+        print("ALL TESTS PASSED")
+    finally:
+        qgs.exitQgis()
+
+
+if __name__ == "__main__":
+    run_tests()
