@@ -161,13 +161,13 @@ def run_tests() -> None:
         cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
         assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
-        assert cfg.get("general", "version") == "2.3.1"
+        assert cfg.get("general", "version") == "2.3.2"
         assert cfg.get("general", "changelog").strip(), "metadata.txt debe incluir changelog="
         assert "Google Earth Engine" in cfg.get("general", "about")
         assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "LICENSE"))
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "README.md"))
-        print("[OK] metadata.txt (v2.3.1, changelog, externo) y archivos plugins.qgis.org verificados")
+        print("[OK] metadata.txt (v2.3.2, changelog, externo) y archivos plugins.qgis.org verificados")
 
         # 1. Importar 'rs_world' e instanciar dock con 7 pestañas
         rs_mod = importlib.import_module("rs_world")
@@ -194,9 +194,20 @@ def run_tests() -> None:
         assert dock is not None
         assert dock.tabs.count() == 7
         assert dock.cmb_band_r.count() == 64
-        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.1"
+        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.2"
         assert "Pedro Inca" not in dock.lbl_header_author.text()
-        print("[OK] RS World v2.3.1 cargado con 7 pestañas y encabezado Geo-DASST limpio")
+        print("[OK] RS World v2.3.2 cargado con 7 pestañas y encabezado Geo-DASST limpio")
+
+        # 1a. Verificar mitigación ERR-007 en RasterExporter
+        assert exp_mod.MAX_TILE_PIXELS == 640_000
+        assert exp_mod.DEFAULT_MAX_WORKERS == 2
+        assert exp_mod._is_recoverable_tile_error(
+            503, "GEE HTTP 503: Earth Engine memory capacity exceeded."
+        ) is True
+        assert exp_mod._is_recoverable_tile_error(
+            403, "GEE HTTP 403: Permission denied."
+        ) is False
+        print("[OK] RasterExporter ERR-007 (640k px, 2 hilos, HTTP 503 recuperable) verificado")
 
         # 1b. Probar GEEWorkerThread en segundo plano
         worker_mod = importlib.import_module("rs_world.core.worker")

@@ -2,7 +2,7 @@
 name=RS World (Remote Sensing World)
 qgisMinimumVersion=3.22
 description=Cloud-native GeoAI suite for Google Satellite Embeddings (AlphaEarth Foundations, 10 m, 64-D): PCA/RGB exploration, similarity search, low-shot classification with OA/Kappa/F1 validation, clustering, change detection, ground-station ML regression, HTML reports, and native GeoTIFF/Drive export.
-version=2.3.1
+version=2.3.2
 author=Pedro Inca / Geo-DASST
 email=portador001@gmail.com
 about=RS World (Remote Sensing World) integrates 7 modules on Google Satellite Embeddings (GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL - AlphaEarth Foundations, 10 m, 64-D): (1) Semantic RGB & automatic SVD-PCA (PC1-PC3) explorer, (2) Similarity search & environmental analogs (cosine, multi-prototype, Euclidean), (3) Low-shot supervised classification (Random Forest, k-NN, Gradient Boosting, CART) with 70/30 holdout accuracy assessment (OA, Kappa, PA, UA, F1), (4) Unsupervised clustering (K-Means, X-Means, LVQ), (5) Multi-year vector-drift change detection with border-free unweighted sums and Auto-P95 thresholding, (6) Ground-station ML spatial regression (SVR, RidgeCV, RF, GTB; LOOCV/5-Fold R2/RMSE/MAE; CSV export), and (7) Native GeoTIFF (parallel tiled Float32 NoData=-9999 or RGBA) & Google Drive exporter (solving QGIS 'proveedor destino' error on streamed XYZ layers), plus 1-click self-contained HTML session reports. External service & dependencies: Connects to the Google Earth Engine API (requires a Google Earth Engine account and Google Cloud Project ID). Uses pure Python packages only (earthengine-api reused from ee_plugin or installed via pip, plus numpy, scikit-learn, and standard QGIS PyQt5/GDAL). Licensed under GNU GPL v3.0+.
@@ -16,6 +16,7 @@ experimental=False
 deprecated=False
 hasProcessingProvider=no
 changelog=
+  2.3.2 - Mitigated GEE HTTP 503 ('Earth Engine memory capacity exceeded.', ERR-007) and concurrent XYZ tile timeouts during GeoTIFF export by lowering concurrency to 2 workers and tile cap to 640,000 px (~800x800 px), adding exponential backoff retries (2 s, 5 s) for transient HTTP 429/500/502/503/504 errors, and triggering 2x2 quad-split on persistent HTTP 503 capacity errors.
   2.3.1 - Fixed HTTP 400 Bad Request ('User memory limit exceeded.', ERR-006) on 10 m GeoTIFF exports of 64-band derived layers by capping tiles at 900,000 px (~950x950 px), pruning exterior polygon tiles, adding automatic recursive 2x2 quad-split fallback, and surfacing readable GEE error messages.
   2.3.0 - Added Tab 7 (Exportar) with native parallel-tiled GeoTIFF export (scientific Float32 with NoData=-9999 and visualized RGBA) plus Google Drive batch export, fixing QGIS native Save-As error ('proveedor destino', ERR-005) without slowing down Tabs 1-6. Auto-applies matching pseudocolor symbology on local single-band GeoTIFFs.
   2.2.0 - plugins.qgis.org compliance (ASCII root folder rs_world, bundled README.md and LICENSE, changelog & external service disclosure), automatic 64-D SVD-PCA (PC1-PC3) RGB composite, 70/30 holdout classification accuracy (OA, Kappa, PA, UA, F1), and 1-click HTML session report export.

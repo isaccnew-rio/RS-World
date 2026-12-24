@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """Exportador nativo de capas ráster GEE/RS World a GeoTIFF (Float32/RGBA) y Google Drive.
 
-Resuelve ERR-005 ('proveedor destino' al usar Guardar como... en QGIS sobre capas XYZ) y
-ERR-006 (HTTP 400 'User memory limit exceeded.' en exportaciones de 10 m derivadas de 64 bandas):
-- Limita cada tesela a MAX_TILE_PIXELS = 900,000 (~950x950 px) y 16 MB.
+Resuelve ERR-005 ('proveedor destino' al usar Guardar como... en QGIS sobre capas XYZ),
+ERR-006 (HTTP 400 'User memory limit exceeded.' en exportaciones de 10 m derivadas de 64 bandas) y
+ERR-007 (HTTP 503 'Earth Engine memory capacity exceeded.' por concurrencia excesiva en GEE):
+- Limita cada tesela a MAX_TILE_PIXELS = 640,000 (~800x800 px), 16 MB y 2 hilos concurrentes.
 - Poda teselas exteriores que no intersectan el polígono AOI (30–40% más rápido).
-- Si una tesela pesada devuelve 400 por memoria/tamaño, la subdivide recursivamente en 2x2.
+- Reintenta errores HTTP transitorios (429/500/502/503/504) con backoff exponencial (2 s, 5 s).
+- Si una tesela pesada devuelve 400/503 por memoria/capacidad/tamaño, la subdivide recursivamente en 2x2.
 - Extrae el mensaje JSON legible de Google Earth Engine ante cualquier error HTTP.
 """
 
@@ -14,6 +16,7 @@ import math
 import os
 import re
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Callable, List, Optional, Tuple
 
@@ -40,9 +43,11 @@ from .gee_manager import (
 
 EXPORT_NODATA = -9999.0
 MAX_TILE_BYTES = 16 * 1024 * 1024
-MAX_TILE_PIXELS = 900_000  # ~950x950 px: seguro para grafos derivados de 64–128 bandas
-DEFAULT_MAX_WORKERS = 4
+MAX_TILE_PIXELS = 640_000  # ~800x800 px: margen seguro ante límites de capacidad GEE (ERR-007)
+DEFAULT_MAX_WORKERS = 2  # reduce contención concurrente HTTP 503 y timeouts de teselas XYZ
 MAX_QUAD_SPLIT_DEPTH = 3
+_TRANSIENT_HTTP_STATUSES = (429, 500, 502, 503, 504)
+_RETRY_BACKOFF_SECS = (2.0, 5.0)
 
 
 class _TileMemoryError(RuntimeError):
@@ -69,11 +74,12 @@ def _extract_gee_error(resp: requests.Response) -> str:
 
 
 def _is_recoverable_tile_error(status_code: int, message: str) -> bool:
-    if status_code not in (400, 413, 504):
+    if status_code not in (400, 413, 503, 504):
         return False
     low = (message or "").lower()
     keywords = (
         "memory",
+        "capacity",
         "too large",
         "request size",
         "pixel grid",
@@ -303,6 +309,8 @@ class RasterExporter:
         scale: float,
         crs_authid: str,
         tile_path: str,
+        log_fn: Optional[Callable[[str], None]] = None,
+        tag: str = "",
     ) -> str:
         x0, y0, x1, y1 = tile
         region = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]
@@ -313,19 +321,33 @@ class RasterExporter:
             "region": region,
             "format": "GEO_TIFF",
         }
-        download_id = ee_module.data.getDownloadId(params)
-        url = ee_module.data.makeDownloadUrl(download_id)
-        with requests.get(url, stream=True, timeout=(15, 240)) as resp:
-            if resp.status_code != 200:
-                msg = _extract_gee_error(resp)
-                if _is_recoverable_tile_error(resp.status_code, msg):
-                    raise _TileMemoryError(msg)
-                raise RuntimeError(msg)
-            with open(tile_path, "wb") as fh:
-                for chunk in resp.iter_content(chunk_size=512 * 1024):
-                    if chunk:
-                        fh.write(chunk)
-        return tile_path
+        max_retries = len(_RETRY_BACKOFF_SECS)
+        for attempt in range(max_retries + 1):
+            download_id = ee_module.data.getDownloadId(params)
+            url = ee_module.data.makeDownloadUrl(download_id)
+            with requests.get(url, stream=True, timeout=(15, 240)) as resp:
+                if resp.status_code != 200:
+                    msg = _extract_gee_error(resp)
+                    if resp.status_code in _TRANSIENT_HTTP_STATUSES and attempt < max_retries:
+                        delay = _RETRY_BACKOFF_SECS[attempt]
+                        if log_fn:
+                            lbl = f"tesela {tag} " if tag else ""
+                            log_fn(
+                                f"  Respuesta transitoria ({resp.status_code}) en {lbl}"
+                                f"→ reintentando en {delay:.0f} s "
+                                f"({attempt + 1}/{max_retries})..."
+                            )
+                        time.sleep(delay)
+                        continue
+                    if _is_recoverable_tile_error(resp.status_code, msg):
+                        raise _TileMemoryError(msg)
+                    raise RuntimeError(msg)
+                with open(tile_path, "wb") as fh:
+                    for chunk in resp.iter_content(chunk_size=512 * 1024):
+                        if chunk:
+                            fh.write(chunk)
+                return tile_path
+        raise RuntimeError("No se pudo descargar la tesela tras reintentos.")
 
     def _download_tile_adaptive(
         self,
@@ -342,7 +364,16 @@ class RasterExporter:
         """Descarga una tesela; si GEE devuelve límite de memoria/tamaño, subdivide en 2x2."""
         tpath = os.path.join(tmpdir, f"tile_{tag}.tif")
         try:
-            self._download_single_tile(ee_module, out_img, tile, scale, crs_authid, tpath)
+            self._download_single_tile(
+                ee_module,
+                out_img,
+                tile,
+                scale,
+                crs_authid,
+                tpath,
+                log_fn=log_fn,
+                tag=tag,
+            )
             return [tpath]
         except _TileMemoryError as exc:
             if depth >= MAX_QUAD_SPLIT_DEPTH:

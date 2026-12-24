@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Panel acoplable (QDockWidget) de RS World (Remote Sensing World) — 100 % Satellite Embeddings.
 
-v2.3.1:
+v2.3.2:
 - Ejecución asíncrona en segundo plano (QThread) para evitar que QGIS se congele.
-- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.1`.
+- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.2`.
 - Pestaña 5 (Cambios) con umbrales calibrados (0.08 coseno / 0.35 euclidiana) y auto-umbral P95.
 """
 
@@ -189,7 +189,7 @@ class RSWorldDock(QDockWidget):
         sub.setStyleSheet("color: #38bdf8; font-size: 8.5pt;")
         sub.setWordWrap(True)
 
-        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.1")
+        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.2")
         self.lbl_header_author.setStyleSheet("color: #94a3b8; font-size: 7.9pt;")
 
         layout.addWidget(title)
@@ -1249,7 +1249,7 @@ class RSWorldDock(QDockWidget):
                 log_lines=lines,
                 project_id=self.edit_project_id.text().strip(),
                 aoi_label=aoi_label,
-                version="2.3.1",
+                version="2.3.2",
             )
             self._notify("Reporte HTML", f"Reporte guardado en: {path}", "success")
         except Exception as exc:
