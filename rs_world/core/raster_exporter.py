@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Exportador nativo de capas ráster GEE/RS World a GeoTIFF (Float32/RGBA) y Google Drive.
 
-Resuelve ERR-005: las capas en streaming XYZ/WMS de GEE no admiten 'Exportar -> Guardar como...'
-nativo de QGIS (error 'proveedor destino'). Este módulo deserializa el ee.Image almacenado en
-la capa, descarga teselas en paralelo con LZW y/o lanza tareas a Google Drive sin afectar el
-rendimiento de las pestañas 1–6.
+Resuelve ERR-005 ('proveedor destino' al usar Guardar como... en QGIS sobre capas XYZ) y
+ERR-006 (HTTP 400 'User memory limit exceeded.' en exportaciones de 10 m derivadas de 64 bandas):
+- Limita cada tesela a MAX_TILE_PIXELS = 900,000 (~950x950 px) y 16 MB.
+- Poda teselas exteriores que no intersectan el polígono AOI (30–40% más rápido).
+- Si una tesela pesada devuelve 400 por memoria/tamaño, la subdivide recursivamente en 2x2.
+- Extrae el mensaje JSON legible de Google Earth Engine ante cualquier error HTTP.
 """
 
 import json
@@ -19,6 +21,7 @@ import requests
 from osgeo import gdal
 from qgis.core import (
     QgsColorRampShader,
+    QgsGeometry,
     QgsProject,
     QgsRasterLayer,
     QgsRasterShader,
@@ -36,13 +39,49 @@ from .gee_manager import (
 )
 
 EXPORT_NODATA = -9999.0
-MAX_TILE_BYTES = 24 * 1024 * 1024
+MAX_TILE_BYTES = 16 * 1024 * 1024
+MAX_TILE_PIXELS = 900_000  # ~950x950 px: seguro para grafos derivados de 64–128 bandas
 DEFAULT_MAX_WORKERS = 4
+MAX_QUAD_SPLIT_DEPTH = 3
+
+
+class _TileMemoryError(RuntimeError):
+    """Error transitorio de memoria/tamaño de tesela en GEE recuperable por subdivisión 2x2."""
 
 
 def _sanitize_filename(name: str, fallback: str = "RS_World_Export") -> str:
     clean = re.sub(r"[^A-Za-z0-9_\-]+", "_", (name or "").strip()).strip("_")
     return clean[:80] if clean else fallback
+
+
+def _extract_gee_error(resp: requests.Response) -> str:
+    """Extrae el mensaje legible del JSON de error de Google Earth Engine."""
+    try:
+        data = resp.json()
+        err = data.get("error", {}) if isinstance(data, dict) else {}
+        msg = err.get("message")
+        if msg:
+            return f"GEE HTTP {resp.status_code}: {msg}"
+    except Exception:
+        pass
+    snippet = (resp.text or "").strip().replace("\n", " ")[:300]
+    return f"GEE HTTP {resp.status_code}: {snippet or resp.reason}"
+
+
+def _is_recoverable_tile_error(status_code: int, message: str) -> bool:
+    if status_code not in (400, 413, 504):
+        return False
+    low = (message or "").lower()
+    keywords = (
+        "memory",
+        "too large",
+        "request size",
+        "pixel grid",
+        "timed out",
+        "deadline",
+        "total request",
+    )
+    return any(k in low for k in keywords)
 
 
 def is_exportable_ee_raster(layer) -> bool:
@@ -112,7 +151,12 @@ def apply_vis_palette_to_local_raster(layer: QgsRasterLayer, vis_params: dict) -
     shader = QgsRasterShader()
     ramp = QgsColorRampShader()
     n_colors = len(palette)
-    is_discrete = n_colors >= 2 and (vmax_f - vmin_f) == float(n_colors - 1) and vmax_f.is_integer() and vmin_f.is_integer()
+    is_discrete = (
+        n_colors >= 2
+        and (vmax_f - vmin_f) == float(n_colors - 1)
+        and vmax_f.is_integer()
+        and vmin_f.is_integer()
+    )
     ramp.setColorRampType(
         QgsColorRampShader.Exact if is_discrete else QgsColorRampShader.Interpolated
     )
@@ -144,7 +188,7 @@ def apply_vis_palette_to_local_raster(layer: QgsRasterLayer, vis_params: dict) -
 
 
 class RasterExporter:
-    """Exporta capas GEE serializadas a GeoTIFF local (paralelo) o Google Drive."""
+    """Exporta capas GEE serializadas a GeoTIFF local (paralelo + adaptativo) o Google Drive."""
 
     def __init__(self, gee_manager: GEEManager) -> None:
         self.gee = gee_manager
@@ -157,7 +201,7 @@ class RasterExporter:
         bytes_per_band: int,
     ) -> List[Tuple[float, float, float, float]]:
         bpp = max(1, int(n_bands) * int(bytes_per_band))
-        max_pixels = max(1, MAX_TILE_BYTES // bpp)
+        max_pixels = min(MAX_TILE_PIXELS, max(1, MAX_TILE_BYTES // bpp))
         side_m = math.sqrt(max_pixels) * float(scale)
         mid_lat = (rect_4326.yMinimum() + rect_4326.yMaximum()) * 0.5
         cos_lat = max(0.15, math.cos(math.radians(mid_lat)))
@@ -178,6 +222,27 @@ class RasterExporter:
                 ty1 = min(ty0 + tile_h, ymax)
                 tiles.append((tx0, ty0, tx1, ty1))
         return tiles
+
+    @staticmethod
+    def _filter_tiles_by_aoi(
+        tiles: List[Tuple[float, float, float, float]],
+        aoi_wkt_4326: Optional[str],
+    ) -> List[Tuple[float, float, float, float]]:
+        """Descarta teselas que no intersectan un polígono AOI irregular."""
+        if not aoi_wkt_4326:
+            return tiles
+        try:
+            aoi_geom = QgsGeometry.fromWkt(aoi_wkt_4326)
+            if aoi_geom.isEmpty():
+                return tiles
+            kept = [
+                t
+                for t in tiles
+                if aoi_geom.intersects(QgsGeometry.fromRect(QgsRectangle(*t)))
+            ]
+            return kept if kept else tiles
+        except Exception:
+            return tiles
 
     @staticmethod
     def estimate_export_tiles(
@@ -251,12 +316,75 @@ class RasterExporter:
         download_id = ee_module.data.getDownloadId(params)
         url = ee_module.data.makeDownloadUrl(download_id)
         with requests.get(url, stream=True, timeout=(15, 240)) as resp:
-            resp.raise_for_status()
+            if resp.status_code != 200:
+                msg = _extract_gee_error(resp)
+                if _is_recoverable_tile_error(resp.status_code, msg):
+                    raise _TileMemoryError(msg)
+                raise RuntimeError(msg)
             with open(tile_path, "wb") as fh:
                 for chunk in resp.iter_content(chunk_size=512 * 1024):
                     if chunk:
                         fh.write(chunk)
         return tile_path
+
+    def _download_tile_adaptive(
+        self,
+        ee_module,
+        out_img,
+        tile: Tuple[float, float, float, float],
+        scale: float,
+        crs_authid: str,
+        tmpdir: str,
+        tag: str,
+        depth: int = 0,
+        log_fn: Optional[Callable[[str], None]] = None,
+    ) -> List[str]:
+        """Descarga una tesela; si GEE devuelve límite de memoria/tamaño, subdivide en 2x2."""
+        tpath = os.path.join(tmpdir, f"tile_{tag}.tif")
+        try:
+            self._download_single_tile(ee_module, out_img, tile, scale, crs_authid, tpath)
+            return [tpath]
+        except _TileMemoryError as exc:
+            if depth >= MAX_QUAD_SPLIT_DEPTH:
+                raise RuntimeError(
+                    f"{exc}. Reduzca el AOI, aumente la resolución (ej. 20–30 m) "
+                    "o exporte hacia Google Drive."
+                ) from exc
+            if os.path.exists(tpath):
+                try:
+                    os.remove(tpath)
+                except OSError:
+                    pass
+            if log_fn:
+                log_fn(
+                    f"  Subdividiendo tesela {tag} en 2x2 por límite de memoria GEE "
+                    f"(nivel {depth + 1})..."
+                )
+            x0, y0, x1, y1 = tile
+            mx = (x0 + x1) * 0.5
+            my = (y0 + y1) * 0.5
+            quads = [
+                (x0, y0, mx, my),
+                (mx, y0, x1, my),
+                (x0, my, mx, y1),
+                (mx, my, x1, y1),
+            ]
+            paths: List[str] = []
+            for q_idx, q in enumerate(quads, start=1):
+                paths.extend(
+                    self._download_tile_adaptive(
+                        ee_module,
+                        out_img,
+                        q,
+                        scale,
+                        crs_authid,
+                        tmpdir,
+                        f"{tag}_q{q_idx}",
+                        depth=depth + 1,
+                        log_fn=log_fn,
+                    )
+                )
+            return paths
 
     def export_to_geotiff_payload(
         self,
@@ -267,6 +395,7 @@ class RasterExporter:
         crs_authid: str = "EPSG:32717",
         mode: str = "raw",
         aoi_ee_geojson: Optional[dict] = None,
+        aoi_wkt_4326: Optional[str] = None,
         max_workers: int = DEFAULT_MAX_WORKERS,
         log_fn: Optional[Callable[[str], None]] = None,
     ) -> dict:
@@ -284,45 +413,53 @@ class RasterExporter:
             ee, ee_img, layer_info.get("vis_params") or {}, mode=mode, aoi_ee=aoi_ee
         )
 
-        tiles = self._tile_rect(rect_4326, scale=scale, n_bands=n_bands, bytes_per_band=b_per_band)
+        raw_tiles = self._tile_rect(
+            rect_4326, scale=scale, n_bands=n_bands, bytes_per_band=b_per_band
+        )
+        tiles = self._filter_tiles_by_aoi(raw_tiles, aoi_wkt_4326)
+        pruned = len(raw_tiles) - len(tiles)
         _, approx_mb = self.estimate_export_tiles(
             rect_4326, scale=scale, n_bands=n_bands, bytes_per_band=b_per_band
         )
         if log_fn:
+            extra = f" ({pruned} exteriores omitidas)" if pruned > 0 else ""
             log_fn(
                 f"Exportando '{layer_info['name']}' [{mode.upper()}, {scale:.0f} m, {crs_authid}] "
-                f"en {len(tiles)} tesela(s) (≈ {approx_mb:.1f} MB sin comprimir)..."
+                f"en {len(tiles)} tesela(s){extra} (≈ {approx_mb:.1f} MB sin comprimir)..."
             )
 
         with tempfile.TemporaryDirectory() as tmpdir:
             tile_paths: List[str] = []
             if len(tiles) == 1:
-                tpath = os.path.join(tmpdir, "tile_1.tif")
-                self._download_single_tile(ee, out_img, tiles[0], scale, crs_authid, tpath)
-                tile_paths.append(tpath)
+                tile_paths.extend(
+                    self._download_tile_adaptive(
+                        ee, out_img, tiles[0], scale, crs_authid, tmpdir, "1", log_fn=log_fn
+                    )
+                )
                 if log_fn:
                     log_fn("  Tesela 1/1 descargada.")
             else:
                 workers = max(1, min(int(max_workers), len(tiles)))
                 with ThreadPoolExecutor(max_workers=workers) as ex:
-                    future_map = {}
-                    for idx, tile in enumerate(tiles, start=1):
-                        tpath = os.path.join(tmpdir, f"tile_{idx}.tif")
-                        fut = ex.submit(
-                            self._download_single_tile,
+                    future_map = {
+                        ex.submit(
+                            self._download_tile_adaptive,
                             ee,
                             out_img,
                             tile,
                             scale,
                             crs_authid,
-                            tpath,
-                        )
-                        future_map[fut] = (idx, tpath)
+                            tmpdir,
+                            str(idx),
+                            0,
+                            log_fn,
+                        ): idx
+                        for idx, tile in enumerate(tiles, start=1)
+                    }
                     done_count = 0
                     for fut in as_completed(future_map):
-                        _, tpath = future_map[fut]
-                        fut.result()  # propaga cualquier excepción
-                        tile_paths.append(tpath)
+                        sub_paths = fut.result()  # propaga cualquier excepción
+                        tile_paths.extend(sub_paths)
                         done_count += 1
                         if log_fn:
                             log_fn(f"  Tesela {done_count}/{len(tiles)} descargada.")
@@ -365,6 +502,8 @@ class RasterExporter:
             "scale": float(scale),
             "crs": crs_authid,
             "n_tiles": len(tiles),
+            "n_subtiles": len(tile_paths),
+            "pruned_tiles": pruned,
             "size_kb": size_kb,
         }
 

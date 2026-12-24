@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Panel acoplable (QDockWidget) de RS World (Remote Sensing World) — 100 % Satellite Embeddings.
 
-v2.3.0:
+v2.3.1:
 - Ejecución asíncrona en segundo plano (QThread) para evitar que QGIS se congele.
-- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.0`.
+- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.1`.
 - Pestaña 5 (Cambios) con umbrales calibrados (0.08 coseno / 0.35 euclidiana) y auto-umbral P95.
 """
 
@@ -189,7 +189,7 @@ class RSWorldDock(QDockWidget):
         sub.setStyleSheet("color: #38bdf8; font-size: 8.5pt;")
         sub.setWordWrap(True)
 
-        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.0")
+        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.1")
         self.lbl_header_author.setStyleSheet("color: #94a3b8; font-size: 7.9pt;")
 
         layout.addWidget(title)
@@ -1249,7 +1249,7 @@ class RSWorldDock(QDockWidget):
                 log_lines=lines,
                 project_id=self.edit_project_id.text().strip(),
                 aoi_label=aoi_label,
-                version="2.3.0",
+                version="2.3.1",
             )
             self._notify("Reporte HTML", f"Reporte guardado en: {path}", "success")
         except Exception as exc:
@@ -1581,11 +1581,13 @@ class RSWorldDock(QDockWidget):
             ext_mode = self.cmb_exp_extent.currentData()
 
             aoi_geojson = None
+            aoi_wkt = None
             if ext_mode == "aoi":
                 aoi = self.get_current_aoi()
                 rect_4326 = aoi.rect_4326
                 if not aoi.is_bbox:
                     aoi_geojson = qgs_geom_to_2d_geojson(aoi.geometry_4326, force_polygon=True)
+                    aoi_wkt = aoi.geometry_4326.asWkt()
             else:
                 if layer_info.get("aoi_rect_4326"):
                     rect_4326 = QgsRectangle(*layer_info["aoi_rect_4326"])
@@ -1622,6 +1624,7 @@ class RSWorldDock(QDockWidget):
                     crs_authid=crs_authid,
                     mode=mode,
                     aoi_ee_geojson=aoi_geojson,
+                    aoi_wkt_4326=aoi_wkt,
                     log_fn=log_fn,
                 )
 
@@ -1651,6 +1654,7 @@ class RSWorldDock(QDockWidget):
                     crs_authid=crs_authid,
                     mode=mode,
                     aoi_ee_geojson=aoi_geojson,
+                    aoi_wkt_4326=aoi_wkt,
                     log_fn=log_fn,
                 )
 

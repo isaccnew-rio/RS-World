@@ -161,13 +161,13 @@ def run_tests() -> None:
         cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
         assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
-        assert cfg.get("general", "version") == "2.3.0"
+        assert cfg.get("general", "version") == "2.3.1"
         assert cfg.get("general", "changelog").strip(), "metadata.txt debe incluir changelog="
         assert "Google Earth Engine" in cfg.get("general", "about")
         assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "LICENSE"))
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "README.md"))
-        print("[OK] metadata.txt (v2.3.0, changelog, externo) y archivos plugins.qgis.org verificados")
+        print("[OK] metadata.txt (v2.3.1, changelog, externo) y archivos plugins.qgis.org verificados")
 
         # 1. Importar 'rs_world' e instanciar dock con 7 pestañas
         rs_mod = importlib.import_module("rs_world")
@@ -194,9 +194,9 @@ def run_tests() -> None:
         assert dock is not None
         assert dock.tabs.count() == 7
         assert dock.cmb_band_r.count() == 64
-        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.0"
+        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.1"
         assert "Pedro Inca" not in dock.lbl_header_author.text()
-        print("[OK] RS World v2.3.0 cargado con 7 pestañas y encabezado Geo-DASST limpio")
+        print("[OK] RS World v2.3.1 cargado con 7 pestañas y encabezado Geo-DASST limpio")
 
         # 1b. Probar GEEWorkerThread en segundo plano
         worker_mod = importlib.import_module("rs_world.core.worker")
@@ -428,6 +428,47 @@ def run_tests() -> None:
                     f"Float32={res_raw['size_kb']:.1f} KB, RGBA={res_rgba['size_kb']:.1f} KB"
                 )
             QgsProject.instance().removeMapLayer(chg_mask_layer.id())
+
+            # Probar caso real ERR-006: exportación 10 m de capa derivada wekaLVQ con poda AOI
+            lvq_aoi_rect = QgsRectangle(-78.72, -1.74, -78.58, -1.60)
+            lvq_poly = QgsGeometry.fromPolygonXY(
+                [[
+                    QgsPointXY(-78.72, -1.74),
+                    QgsPointXY(-78.58, -1.74),
+                    QgsPointXY(-78.58, -1.60),
+                    QgsPointXY(-78.72, -1.74),
+                ]]
+            )
+            lvq_layer = QgsVectorLayer("Polygon?crs=EPSG:4326", "lvq_aoi", "memory")
+            lf = QgsFeature()
+            lf.setGeometry(lvq_poly)
+            lvq_layer.dataProvider().addFeatures([lf])
+            lvq_layer.updateExtents()
+            aoi_lvq = aoi_mod.AOIManager.from_vector_layer(lvq_layer)
+            ml_proc = ml_mod.EmbeddingMLProcessor(gee_mgr)
+            lvq_payload = ml_proc.compute_clustering_payload(
+                aoi=aoi_lvq, year=2024, algorithm="lvq", n_clusters=3, n_samples=400
+            )
+            lvq_map_layer = gee_mgr.materialize_ee_layer_spec(lvq_payload["layer_spec"])
+            lvq_info = exp_mod.extract_ee_layer_info(lvq_map_layer)
+            with tempfile.TemporaryDirectory() as tmp_lvq:
+                lvq_tif = os.path.join(tmp_lvq, "lvq_10m.tif")
+                res_lvq = exporter.export_to_geotiff_payload(
+                    layer_info=lvq_info,
+                    rect_4326=lvq_aoi_rect,
+                    out_path=lvq_tif,
+                    scale=10.0,
+                    crs_authid="EPSG:32717",
+                    mode="raw",
+                    aoi_wkt_4326=aoi_lvq.geometry_4326.asWkt(),
+                )
+                assert os.path.isfile(lvq_tif) and res_lvq["size_kb"] > 1.0
+                print(
+                    f"[OK] Exportación 10 m LVQ live OK (ERR-006 resuelto): "
+                    f"{res_lvq['n_tiles']} tesela(s) ({res_lvq['pruned_tiles']} podadas), "
+                    f"{res_lvq['size_kb']:.1f} KB"
+                )
+            QgsProject.instance().removeMapLayer(lvq_map_layer.id())
 
             aoi_ee = aoi_zm.to_ee_geometry(ee)
             emb24, _ = core_mod.build_annual_mosaic(ee, 2024, aoi_ee, check_size=False)
