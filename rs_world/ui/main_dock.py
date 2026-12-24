@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Panel acoplable (QDockWidget) de RS World (Remote Sensing World) — 100 % Satellite Embeddings.
 
-v2.3.2:
+v2.3.3:
 - Ejecución asíncrona en segundo plano (QThread) para evitar que QGIS se congele.
-- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.2`.
+- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.3`.
 - Pestaña 5 (Cambios) con umbrales calibrados (0.08 coseno / 0.35 euclidiana) y auto-umbral P95.
 """
 
@@ -189,7 +189,7 @@ class RSWorldDock(QDockWidget):
         sub.setStyleSheet("color: #38bdf8; font-size: 8.5pt;")
         sub.setWordWrap(True)
 
-        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.2")
+        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.3")
         self.lbl_header_author.setStyleSheet("color: #94a3b8; font-size: 7.9pt;")
 
         layout.addWidget(title)
@@ -772,6 +772,16 @@ class RSWorldDock(QDockWidget):
         form.addRow("Recorte:", self.cmb_exp_extent)
         layout.addLayout(form)
 
+        self.chk_exp_crop_valid = QCheckBox(
+            "Exportar solo el área segmentada / válida (más rápido, sin Clase 0)"
+        )
+        self.chk_exp_crop_valid.setChecked(True)
+        self.chk_exp_crop_valid.setToolTip(
+            "En capas binarias (Segmentación / Cambios), ajusta automáticamente la extensión "
+            "a los píxeles detectados, omite teselas vacías y guarda el fondo como NoData (sin Clase 0)."
+        )
+        layout.addWidget(self.chk_exp_crop_valid)
+
         self.exp_stack = QStackedWidget()
 
         # Página 0: GeoTIFF local
@@ -1249,7 +1259,7 @@ class RSWorldDock(QDockWidget):
                 log_lines=lines,
                 project_id=self.edit_project_id.text().strip(),
                 aoi_label=aoi_label,
-                version="2.3.2",
+                version="2.3.3",
             )
             self._notify("Reporte HTML", f"Reporte guardado en: {path}", "success")
         except Exception as exc:
@@ -1596,6 +1606,7 @@ class RSWorldDock(QDockWidget):
                     rect_4326 = aoi.rect_4326
 
             is_local = self.rb_exp_local.isChecked()
+            crop_to_valid = self.chk_exp_crop_valid.isChecked()
             out_path = self.edit_exp_out.text().strip()
             load_after = self.chk_exp_load.isChecked()
             drive_folder = self.edit_exp_drive_folder.text().strip() or "RS_World_Exports"
@@ -1625,6 +1636,7 @@ class RSWorldDock(QDockWidget):
                     mode=mode,
                     aoi_ee_geojson=aoi_geojson,
                     aoi_wkt_4326=aoi_wkt,
+                    crop_to_valid=crop_to_valid,
                     log_fn=log_fn,
                 )
 
@@ -1654,7 +1666,7 @@ class RSWorldDock(QDockWidget):
                     crs_authid=crs_authid,
                     mode=mode,
                     aoi_ee_geojson=aoi_geojson,
-                    aoi_wkt_4326=aoi_wkt,
+                    crop_to_valid=crop_to_valid,
                     log_fn=log_fn,
                 )
 

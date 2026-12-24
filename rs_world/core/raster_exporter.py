@@ -2,10 +2,13 @@
 """Exportador nativo de capas ráster GEE/RS World a GeoTIFF (Float32/RGBA) y Google Drive.
 
 Resuelve ERR-005 ('proveedor destino' al usar Guardar como... en QGIS sobre capas XYZ),
-ERR-006 (HTTP 400 'User memory limit exceeded.' en exportaciones de 10 m derivadas de 64 bandas) y
-ERR-007 (HTTP 503 'Earth Engine memory capacity exceeded.' por concurrencia excesiva en GEE):
+ERR-006 (HTTP 400 'User memory limit exceeded.' en exportaciones de 10 m derivadas de 64 bandas),
+ERR-007 (HTTP 503 'Earth Engine memory capacity exceeded.' por concurrencia excesiva en GEE) y
+ERR-008 (fondo rojo 'Clase 0' en GeoTIFF binarios multi-tesela por relleno 0 en BuildVRT):
 - Limita cada tesela a MAX_TILE_PIXELS = 640,000 (~800x800 px), 16 MB y 2 hilos concurrentes.
-- Poda teselas exteriores que no intersectan el polígono AOI (30–40% más rápido).
+- Poda teselas exteriores del AOI y teselas vacías sin píxeles segmentados (más rápido).
+- Ajusta automáticamente el rectángulo de exportación al área válida en máscaras binarias.
+- Fija unmask(-9999, sameFootprint=False), srcNodata/VRTNodata=-9999 en BuildVRT y elimina 'Clase 0'.
 - Reintenta errores HTTP transitorios (429/500/502/503/504) con backoff exponencial (2 s, 5 s).
 - Si una tesela pesada devuelve 400/503 por memoria/capacidad/tamaño, la subdivide recursivamente en 2x2.
 - Extrae el mensaje JSON legible de Google Earth Engine ante cualquier error HTTP.
@@ -132,12 +135,56 @@ def extract_ee_layer_info(layer: QgsRasterLayer) -> dict:
     }
 
 
+def is_binary_mask_vis(vis_params: dict) -> bool:
+    """Detecta si una capa representa una máscara binaria de 1 clase (ej. Segmentación/Cambios)."""
+    if not isinstance(vis_params, dict):
+        return False
+    palette = vis_params.get("palette")
+    if not isinstance(palette, list) or not palette:
+        return False
+    if len(palette) == 1:
+        return True
+    if len(palette) == 2:
+        same_color = str(palette[0]).strip().lower() == str(palette[1]).strip().lower()
+        if not same_color:
+            return False
+        vmin = vis_params.get("min")
+        vmax = vis_params.get("max")
+        if isinstance(vmin, list):
+            vmin = vmin[0] if vmin else None
+        if isinstance(vmax, list):
+            vmax = vmax[0] if vmax else None
+        try:
+            return float(vmin) == 0.0 and float(vmax) == 1.0
+        except (TypeError, ValueError):
+            return False
+    return False
+
+
 def apply_vis_palette_to_local_raster(layer: QgsRasterLayer, vis_params: dict) -> None:
     """Aplica al GeoTIFF local de 1 banda una rampa pseudocolor fiel a la capa en la nube."""
     if layer is None or not layer.isValid() or layer.bandCount() != 1:
         return
     palette = (vis_params or {}).get("palette")
     if not palette or not isinstance(palette, list):
+        return
+
+    if is_binary_mask_vis(vis_params):
+        c = QColor(str(palette[-1]))
+        if not c.isValid():
+            return
+        shader = QgsRasterShader()
+        ramp = QgsColorRampShader()
+        ramp.setColorRampType(QgsColorRampShader.Exact)
+        ramp.setColorRampItemList(
+            [QgsColorRampShader.ColorRampItem(1.0, c, "Área segmentada (1)")]
+        )
+        shader.setRasterShaderFunction(ramp)
+        renderer = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, shader)
+        renderer.setClassificationMin(1.0)
+        renderer.setClassificationMax(1.0)
+        layer.setRenderer(renderer)
+        layer.triggerRepaint()
         return
 
     vmin = vis_params.get("min")
@@ -251,6 +298,125 @@ class RasterExporter:
             return tiles
 
     @staticmethod
+    def _tighten_rect_to_valid_pixels(
+        ee_module,
+        ee_img,
+        rect_4326: QgsRectangle,
+        scale: float,
+        aoi_ee=None,
+        log_fn: Optional[Callable[[str], None]] = None,
+    ) -> QgsRectangle:
+        """Ajusta el rectángulo de exportación únicamente a los píxeles válidos/segmentados."""
+        scan_scale = max(float(scale), 30.0)
+        geom = (
+            aoi_ee
+            if aoi_ee is not None
+            else ee_module.Geometry.Rectangle(
+                [
+                    float(rect_4326.xMinimum()),
+                    float(rect_4326.yMinimum()),
+                    float(rect_4326.xMaximum()),
+                    float(rect_4326.yMaximum()),
+                ],
+                proj="EPSG:4326",
+                geodesic=False,
+            )
+        )
+        valid_mask = ee_img.select(0).mask().gt(0)
+        coords = ee_module.Image.pixelLonLat().updateMask(valid_mask)
+        mm = (
+            coords.reduceRegion(
+                reducer=ee_module.Reducer.minMax(),
+                geometry=geom,
+                scale=scan_scale,
+                maxPixels=1e8,
+                bestEffort=True,
+                tileScale=4,
+            ).getInfo()
+            or {}
+        )
+        xmin_v = mm.get("longitude_min")
+        ymin_v = mm.get("latitude_min")
+        xmax_v = mm.get("longitude_max")
+        ymax_v = mm.get("latitude_max")
+        if any(v is None for v in (xmin_v, ymin_v, xmax_v, ymax_v)):
+            raise RuntimeError(
+                "La capa no contiene píxeles segmentados/válidos dentro del área seleccionada."
+            )
+
+        mid_lat = (float(ymin_v) + float(ymax_v)) * 0.5
+        cos_lat = max(0.15, math.cos(math.radians(mid_lat)))
+        pad_lat = max(0.001, (scan_scale * 3.0) / 111320.0)
+        pad_lon = pad_lat / cos_lat
+        tx0 = max(float(rect_4326.xMinimum()), float(xmin_v) - pad_lon)
+        ty0 = max(float(rect_4326.yMinimum()), float(ymin_v) - pad_lat)
+        tx1 = min(float(rect_4326.xMaximum()), float(xmax_v) + pad_lon)
+        ty1 = min(float(rect_4326.yMaximum()), float(ymax_v) + pad_lat)
+        tight = QgsRectangle(tx0, ty0, tx1, ty1)
+
+        orig_area = max(1e-12, rect_4326.width() * rect_4326.height())
+        tight_area = max(0.0, tight.width() * tight.height())
+        red_pct = max(0.0, (1.0 - tight_area / orig_area) * 100.0)
+        if log_fn and red_pct >= 1.0:
+            log_fn(
+                f"  Recorte automático al área segmentada: reducción de {red_pct:.1f}% "
+                "del rectángulo de descarga."
+            )
+        return tight
+
+    @staticmethod
+    def _prune_empty_tiles_gee(
+        ee_module,
+        ee_img,
+        tiles: List[Tuple[float, float, float, float]],
+        scale: float,
+        log_fn: Optional[Callable[[str], None]] = None,
+    ) -> List[Tuple[float, float, float, float]]:
+        """Descarta teselas que no contienen ningún píxel válido/segmentado en GEE."""
+        if len(tiles) <= 2:
+            return tiles
+        try:
+            feats = [
+                ee_module.Feature(
+                    ee_module.Geometry.Rectangle(
+                        [t[0], t[1], t[2], t[3]], proj="EPSG:4326", geodesic=False
+                    ),
+                    {"tid": idx},
+                )
+                for idx, t in enumerate(tiles)
+            ]
+            tile_fc = ee_module.FeatureCollection(feats)
+            valid_ids = (
+                ee_img.select(0)
+                .mask()
+                .gt(0)
+                .rename("v")
+                .reduceRegions(
+                    collection=tile_fc,
+                    reducer=ee_module.Reducer.anyNonZero(),
+                    scale=max(float(scale), 20.0),
+                    tileScale=4,
+                )
+                .filter(ee_module.Filter.eq("any", 1))
+                .aggregate_array("tid")
+                .getInfo()
+                or []
+            )
+            id_set = {int(i) for i in valid_ids}
+            kept = [t for idx, t in enumerate(tiles) if idx in id_set]
+            if kept:
+                skipped = len(tiles) - len(kept)
+                if log_fn and skipped > 0:
+                    log_fn(
+                        f"  Teselas vacías omitidas (sin píxeles segmentados): "
+                        f"{skipped}/{len(tiles)}"
+                    )
+                return kept
+            return tiles
+        except Exception:
+            return tiles
+
+    @staticmethod
     def estimate_export_tiles(
         rect_4326: QgsRectangle,
         scale: float,
@@ -298,7 +464,9 @@ class RasterExporter:
         else:
             n_bands = 1
 
-        out_img = img.toFloat().unmask(EXPORT_NODATA)
+        # sameFootprint=False es CRÍTICO para que los píxeles fuera del polígono/recorte
+        # reciban NoData (-9999) y no 0.0 (ERR-008).
+        out_img = img.toFloat().unmask(EXPORT_NODATA, False)
         return out_img, n_bands, 4, EXPORT_NODATA
 
     def _download_single_tile(
@@ -427,6 +595,7 @@ class RasterExporter:
         mode: str = "raw",
         aoi_ee_geojson: Optional[dict] = None,
         aoi_wkt_4326: Optional[str] = None,
+        crop_to_valid: bool = True,
         max_workers: int = DEFAULT_MAX_WORKERS,
         log_fn: Optional[Callable[[str], None]] = None,
     ) -> dict:
@@ -438,19 +607,31 @@ class RasterExporter:
         out_dir = os.path.dirname(os.path.abspath(out_path))
         os.makedirs(out_dir, exist_ok=True)
 
+        vis_params = layer_info.get("vis_params") or {}
+        is_binary = is_binary_mask_vis(vis_params)
         ee_img = ee.deserializer.fromJSON(layer_info["ee_json"])
         aoi_ee = ee.Geometry(aoi_ee_geojson) if aoi_ee_geojson else None
         out_img, n_bands, b_per_band, nodata_val = self._prepare_export_image(
-            ee, ee_img, layer_info.get("vis_params") or {}, mode=mode, aoi_ee=aoi_ee
+            ee, ee_img, vis_params, mode=mode, aoi_ee=aoi_ee
         )
 
+        work_rect = rect_4326
+        if crop_to_valid and is_binary:
+            work_rect = self._tighten_rect_to_valid_pixels(
+                ee, ee_img, rect_4326, scale=scale, aoi_ee=aoi_ee, log_fn=log_fn
+            )
+
         raw_tiles = self._tile_rect(
-            rect_4326, scale=scale, n_bands=n_bands, bytes_per_band=b_per_band
+            work_rect, scale=scale, n_bands=n_bands, bytes_per_band=b_per_band
         )
         tiles = self._filter_tiles_by_aoi(raw_tiles, aoi_wkt_4326)
+        if crop_to_valid and is_binary and len(tiles) > 2:
+            tiles = self._prune_empty_tiles_gee(
+                ee, ee_img, tiles, scale=scale, log_fn=log_fn
+            )
         pruned = len(raw_tiles) - len(tiles)
         _, approx_mb = self.estimate_export_tiles(
-            rect_4326, scale=scale, n_bands=n_bands, bytes_per_band=b_per_band
+            work_rect, scale=scale, n_bands=n_bands, bytes_per_band=b_per_band
         )
         if log_fn:
             extra = f" ({pruned} exteriores omitidas)" if pruned > 0 else ""
@@ -514,7 +695,12 @@ class RasterExporter:
                 ds = None
             else:
                 vrt_path = os.path.join(tmpdir, "merged.vrt")
-                vrt = gdal.BuildVRT(vrt_path, sorted(tile_paths))
+                vrt_opts = (
+                    gdal.BuildVRTOptions(srcNodata=nodata_val, VRTNodata=nodata_val)
+                    if nodata_val is not None
+                    else gdal.BuildVRTOptions(VRTNodata=0)
+                )
+                vrt = gdal.BuildVRT(vrt_path, sorted(tile_paths), options=vrt_opts)
                 ds = gdal.Translate(
                     out_path,
                     vrt,
@@ -529,12 +715,13 @@ class RasterExporter:
             "out_path": out_path,
             "layer_name": os.path.splitext(os.path.basename(out_path))[0],
             "mode": mode,
-            "vis_params": layer_info.get("vis_params") or {},
+            "vis_params": vis_params,
             "scale": float(scale),
             "crs": crs_authid,
             "n_tiles": len(tiles),
             "n_subtiles": len(tile_paths),
             "pruned_tiles": pruned,
+            "cropped_to_valid": bool(crop_to_valid and is_binary),
             "size_kb": size_kb,
         }
 
@@ -548,6 +735,7 @@ class RasterExporter:
         crs_authid: str = "EPSG:32717",
         mode: str = "raw",
         aoi_ee_geojson: Optional[dict] = None,
+        crop_to_valid: bool = True,
         log_fn: Optional[Callable[[str], None]] = None,
     ) -> dict:
         """Lanza una tarea de exportación GeoTIFF en Google Drive (ideal para áreas muy grandes)."""
@@ -555,25 +743,42 @@ class RasterExporter:
         if not self.gee.is_initialized():
             raise RuntimeError("GEE no está conectado. Pulse 'Conectar GEE' primero.")
 
+        vis_params = layer_info.get("vis_params") or {}
         ee_img = ee.deserializer.fromJSON(layer_info["ee_json"])
         aoi_ee = ee.Geometry(aoi_ee_geojson) if aoi_ee_geojson else None
         out_img, _, _, _ = self._prepare_export_image(
-            ee, ee_img, layer_info.get("vis_params") or {}, mode=mode, aoi_ee=aoi_ee
+            ee, ee_img, vis_params, mode=mode, aoi_ee=aoi_ee
         )
-        region = (
-            aoi_ee
-            if aoi_ee is not None
-            else ee.Geometry.Rectangle(
+        if crop_to_valid and is_binary_mask_vis(vis_params):
+            work_rect = self._tighten_rect_to_valid_pixels(
+                ee, ee_img, rect_4326, scale=scale, aoi_ee=aoi_ee, log_fn=log_fn
+            )
+            tight_geom = ee.Geometry.Rectangle(
                 [
-                    float(rect_4326.xMinimum()),
-                    float(rect_4326.yMinimum()),
-                    float(rect_4326.xMaximum()),
-                    float(rect_4326.yMaximum()),
+                    float(work_rect.xMinimum()),
+                    float(work_rect.yMinimum()),
+                    float(work_rect.xMaximum()),
+                    float(work_rect.yMaximum()),
                 ],
                 proj="EPSG:4326",
                 geodesic=False,
             )
-        )
+            region = aoi_ee.intersection(tight_geom, 1) if aoi_ee is not None else tight_geom
+        else:
+            region = (
+                aoi_ee
+                if aoi_ee is not None
+                else ee.Geometry.Rectangle(
+                    [
+                        float(rect_4326.xMinimum()),
+                        float(rect_4326.yMinimum()),
+                        float(rect_4326.xMaximum()),
+                        float(rect_4326.yMaximum()),
+                    ],
+                    proj="EPSG:4326",
+                    geodesic=False,
+                )
+            )
 
         safe_prefix = _sanitize_filename(file_prefix or layer_info["name"])
         safe_desc = safe_prefix[:60]

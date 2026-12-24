@@ -161,13 +161,13 @@ def run_tests() -> None:
         cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
         assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
-        assert cfg.get("general", "version") == "2.3.2"
+        assert cfg.get("general", "version") == "2.3.3"
         assert cfg.get("general", "changelog").strip(), "metadata.txt debe incluir changelog="
         assert "Google Earth Engine" in cfg.get("general", "about")
         assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "LICENSE"))
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "README.md"))
-        print("[OK] metadata.txt (v2.3.2, changelog, externo) y archivos plugins.qgis.org verificados")
+        print("[OK] metadata.txt (v2.3.3, changelog, externo) y archivos plugins.qgis.org verificados")
 
         # 1. Importar 'rs_world' e instanciar dock con 7 pestañas
         rs_mod = importlib.import_module("rs_world")
@@ -194,11 +194,12 @@ def run_tests() -> None:
         assert dock is not None
         assert dock.tabs.count() == 7
         assert dock.cmb_band_r.count() == 64
-        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.2"
+        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.3"
         assert "Pedro Inca" not in dock.lbl_header_author.text()
-        print("[OK] RS World v2.3.2 cargado con 7 pestañas y encabezado Geo-DASST limpio")
+        assert dock.chk_exp_crop_valid.isChecked() is True
+        print("[OK] RS World v2.3.3 cargado con 7 pestañas y encabezado Geo-DASST limpio")
 
-        # 1a. Verificar mitigación ERR-007 en RasterExporter
+        # 1a. Verificar mitigación ERR-007 y ERR-008 en RasterExporter
         assert exp_mod.MAX_TILE_PIXELS == 640_000
         assert exp_mod.DEFAULT_MAX_WORKERS == 2
         assert exp_mod._is_recoverable_tile_error(
@@ -207,7 +208,51 @@ def run_tests() -> None:
         assert exp_mod._is_recoverable_tile_error(
             403, "GEE HTTP 403: Permission denied."
         ) is False
-        print("[OK] RasterExporter ERR-007 (640k px, 2 hilos, HTTP 503 recuperable) verificado")
+        assert exp_mod.is_binary_mask_vis(
+            {"min": 0, "max": 1, "palette": ["#ef4444", "#ef4444"]}
+        ) is True
+        assert exp_mod.is_binary_mask_vis(
+            {"min": 0, "max": 2, "palette": ["#ff0000", "#00ff00", "#0000ff"]}
+        ) is False
+        assert exp_mod.is_binary_mask_vis(
+            {"min": 0.3, "max": 1.0, "palette": ["#000000", "#ffffff"]}
+        ) is False
+        print("[OK] RasterExporter ERR-007/ERR-008 (640k px, 2 hilos, HTTP 503, binario) verificado")
+
+        # 1a-bis. Verificar BuildVRT con huecos rellena con NoData=-9999 y NO 0.0 (ERR-008)
+        from osgeo import gdal as _gdal
+        with tempfile.TemporaryDirectory() as tmp_vrt:
+            p1 = os.path.join(tmp_vrt, "t1.tif")
+            p2 = os.path.join(tmp_vrt, "t2.tif")
+            vp = os.path.join(tmp_vrt, "m.vrt")
+            op = os.path.join(tmp_vrt, "out.tif")
+            drv = _gdal.GetDriverByName("GTiff")
+            ds1 = drv.Create(p1, 10, 10, 1, _gdal.GDT_Float32)
+            ds1.SetGeoTransform((0, 1, 0, 10, 0, -1))
+            a1 = np.full((10, 10), -9999.0, dtype=np.float32)
+            a1[2:5, 2:5] = 1.0
+            ds1.GetRasterBand(1).WriteArray(a1)
+            ds1.GetRasterBand(1).SetNoDataValue(-9999.0)
+            ds1 = None
+            ds2 = drv.Create(p2, 10, 10, 1, _gdal.GDT_Float32)
+            ds2.SetGeoTransform((20, 1, 0, 10, 0, -1))
+            a2 = np.full((10, 10), -9999.0, dtype=np.float32)
+            ds2.GetRasterBand(1).WriteArray(a2)
+            ds2.GetRasterBand(1).SetNoDataValue(-9999.0)
+            ds2 = None
+            vrt_ds = _gdal.BuildVRT(
+                vp,
+                [p1, p2],
+                options=_gdal.BuildVRTOptions(srcNodata=-9999.0, VRTNodata=-9999.0),
+            )
+            out_ds = _gdal.Translate(
+                op, vrt_ds, options=_gdal.TranslateOptions(format="GTiff", noData=-9999.0)
+            )
+            arr_vrt = out_ds.GetRasterBand(1).ReadAsArray()
+            assert 0.0 not in np.unique(arr_vrt), f"VRT filtró 0.0: {np.unique(arr_vrt)}"
+            assert -9999.0 in np.unique(arr_vrt) and 1.0 in np.unique(arr_vrt)
+            out_ds = vrt_ds = None
+        print("[OK] BuildVRT con VRTNodata=-9999.0 sin valores 0.0 fantasma (ERR-008)")
 
         # 1b. Probar GEEWorkerThread en segundo plano
         worker_mod = importlib.import_module("rs_world.core.worker")
@@ -424,18 +469,33 @@ def run_tests() -> None:
                 d1 = gdal.Open(raw_tif)
                 d2 = gdal.Open(rgba_tif)
                 assert d1 is not None and d1.RasterCount == 1
-                assert gdal.GetDataTypeName(d1.GetRasterBand(1).DataType) == "Float32"
-                assert d1.GetRasterBand(1).GetNoDataValue() == -9999.0
+                d1_type = gdal.GetDataTypeName(d1.GetRasterBand(1).DataType)
+                d1_nodata = d1.GetRasterBand(1).GetNoDataValue()
+                raw_arr = d1.GetRasterBand(1).ReadAsArray()
                 assert d2 is not None and d2.RasterCount == 4
-                assert gdal.GetDataTypeName(d2.GetRasterBand(1).DataType) == "Byte"
+                d2_type = gdal.GetDataTypeName(d2.GetRasterBand(1).DataType)
                 d1 = d2 = None
+
+                assert d1_type == "Float32"
+                assert d1_nodata == -9999.0
+                raw_unique = np.unique(raw_arr)
+                assert 0.0 not in raw_unique, f"Clase 0 fantasma en exportación binaria: {raw_unique}"
+                assert res_raw.get("cropped_to_valid") is True
+                assert d2_type == "Byte"
 
                 local_lyr = QgsRasterLayer(raw_tif, "local_raw", "gdal")
                 assert local_lyr.isValid()
                 exp_mod.apply_vis_palette_to_local_raster(local_lyr, res_raw["vis_params"])
+                ramp_items = (
+                    local_lyr.renderer().shader().rasterShaderFunction().colorRampItemList()
+                )
+                assert len(ramp_items) == 1 and ramp_items[0].value == 1.0, (
+                    f"La leyenda binaria debe contener solo clase 1 (sin Clase 0): "
+                    f"{[(it.value, it.label) for it in ramp_items]}"
+                )
                 del local_lyr
                 print(
-                    f"[OK] Exportación GeoTIFF live OK (ERR-005 resuelto): "
+                    f"[OK] Exportación GeoTIFF live OK (ERR-005/ERR-008 resueltos, sin Clase 0): "
                     f"Float32={res_raw['size_kb']:.1f} KB, RGBA={res_rgba['size_kb']:.1f} KB"
                 )
             QgsProject.instance().removeMapLayer(chg_mask_layer.id())

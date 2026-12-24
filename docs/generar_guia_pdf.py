@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Generador de la Guía de Usuario Completa en PDF de RS World (v2.3.2)."""
+"""Generador de la Guía de Usuario Completa en PDF de RS World (v2.3.3)."""
 
 import os
 import tempfile
@@ -310,7 +310,7 @@ def _draw_page_chrome(canvas, doc):
     canvas.drawString(1.8 * cm, h - 0.78 * cm, "RS World (Remote Sensing World)  •  Guía de Usuario")
     canvas.setFillColor(colors.HexColor("#7DD3FC"))
     canvas.setFont("Helvetica", 7.8)
-    canvas.drawRightString(w - 1.8 * cm, h - 0.78 * cm, "Geo-DASST  |  v2.3.2")
+    canvas.drawRightString(w - 1.8 * cm, h - 0.78 * cm, "Geo-DASST  |  v2.3.3")
     # Pie de página
     canvas.setStrokeColor(BORDER)
     canvas.setLineWidth(0.5)
@@ -335,7 +335,7 @@ def build_pdf():
             rightMargin=1.9 * cm,
             topMargin=1.95 * cm,
             bottomMargin=1.85 * cm,
-            title="Guía de Usuario — RS World (Remote Sensing World) v2.3.2",
+            title="Guía de Usuario — RS World (Remote Sensing World) v2.3.3",
             author="Pedro Inca / Geo-DASST",
         )
         story = []
@@ -367,7 +367,7 @@ def build_pdf():
         story.append(Spacer(1, 6.2 * cm))
         meta_tbl = Table(
             [
-                [Paragraph("<font color='#7DD3FC'><b>Versión del plugin</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>v2.3.2 (QGIS 3.22+ / probado en 3.44.16)</font>", styles["cell"])],
+                [Paragraph("<font color='#7DD3FC'><b>Versión del plugin</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>v2.3.3 (QGIS 3.22+ / probado en 3.44.16)</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Organización</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>Geo-DASST</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Autor</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>Pedro Inca / Geo-DASST (portador001@gmail.com)</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Repositorio oficial</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>https://github.com/isaccnew-rio/RS-World</font>", styles["cell"])],
@@ -765,7 +765,7 @@ def build_pdf():
                     ["Imagen visualizada RGBA (Byte 8-bit)", "Exporta los colores exactos que ves en pantalla con fondo transparente; ideal para mapas temáticos e impresión."],
                     ["GeoTIFF local (.tif) vs. Google Drive", "Local descarga teselas en paralelo (2 hilos en QThread, máx. 640k px por tesela con poda AOI, reintentos automáticos ante HTTP 503 y subdivisión 2x2) para evitar límites de memoria/capacidad en GEE. Google Drive es ideal para provincias o países enteros."],
                     ["Resolución (10 - 1000 m) y CRS", "10 m = detalle nativo de AlphaEarth Foundations. 20-30 m = descarga muy rápida. El CRS se ajusta por defecto al del proyecto QGIS (ej. EPSG:32717)."],
-                    ["Recorte (AOI activo / Extensión capa)", "Usa el polígono del panel AOI o recupera la extensión propia guardada en cada capa (rs-world-aoi-4326)."],
+                    ["Recorte (AOI activo / Extensión capa)", "Usa el polígono del panel AOI o recupera la extensión propia guardada en cada capa (rs-world-aoi-4326). Con la casilla 'Exportar solo el área segmentada / válida' activa (por defecto), las máscaras binarias se recortan automáticamente a los píxeles detectados, omiten teselas vacías y guardan el fondo como NoData (sin Clase 0)."],
                 ],
                 [5.5 * cm, 11.5 * cm],
                 styles,
@@ -785,6 +785,7 @@ def build_pdf():
                     ["ERR-005", "v2.0.0–2.2.0", "v2.3.0", "Error QGIS 'proveedor destino' al intentar guardar capas XYZ con Guardar como... Solución: nueva pestaña 7. Exportar con descarga paralela GeoTIFF (Float32/RGBA) y envío a Google Drive."],
                     ["ERR-006", "v2.3.0", "v2.3.1", "HTTP 400 Bad Request (:getPixels) - 'User memory limit exceeded.' al exportar capas derivadas de 64 bandas a 10 m. Solución: límite MAX_TILE_PIXELS=900,000 (~950x950 px), poda por polígono AOI, subdivisión recursiva 2x2 y mensajes JSON legibles."],
                     ["ERR-007", "v2.3.1", "v2.3.2", "GEE HTTP 503 ('Earth Engine memory capacity exceeded.') y expiración de teselas XYZ (z=16) al exportar capas pesadas. Solución: 2 hilos concurrentes, teselas de máx. 640,000 px (~800x800 px), reintentos con backoff (2 s, 5 s) y subdivisión 2x2 ante 503/capacity."],
+                    ["ERR-008", "v2.3.0-2.3.2", "v2.3.3", "Rectángulo rojo 'Clase 0' al exportar máscaras binarias (Segmentacion/Cambios). Solución: unmask(-9999, False) en GEE, srcNodata/VRTNodata=-9999 en BuildVRT, leyenda de 1 sola clase ('Área segmentada (1)'), recorte automático al área segmentada y poda de teselas vacías."],
                 ],
                 [1.8 * cm, 2.2 * cm, 2.0 * cm, 11.0 * cm],
                 styles,
@@ -806,7 +807,7 @@ def build_pdf():
         story.append(
             _callout(
                 "<b>APA:</b> Inca, P. / Geo-DASST. (2026). <i>RS World (Remote Sensing World): Suite GeoAI para Google "
-                "Satellite Embeddings en QGIS</i> (Versión 2.3.2) [Software]. GitHub. "
+                "Satellite Embeddings en QGIS</i> (Versión 2.3.3) [Software]. GitHub. "
                 "https://github.com/isaccnew-rio/RS-World<br/><br/>"
                 "<b>Licencia del software:</b> GNU General Public License v3.0 o posterior (GPL-3.0-or-later).<br/>"
                 "<b>Licencia de los datos:</b> AlphaEarth Foundations (Google DeepMind / GEE) bajo CC-BY 4.0.",
