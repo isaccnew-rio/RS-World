@@ -1,100 +1,163 @@
 # RS World (Remote Sensing World)
 
-**Suite GeoAI para QGIS enfocada 100 % en Google Satellite Embeddings (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL` — AlphaEarth Foundations, 10 m, 64 dimensiones).**
+![QGIS](https://img.shields.io/badge/QGIS-3.22%2B-589632?logo=qgis&logoColor=white)
+![License](https://img.shields.io/badge/Licencia-GPL--3.0--or--later-blue.svg)
+![Dataset](https://img.shields.io/badge/AlphaEarth_Foundations-64--D_%7C_10m_(CC--BY_4.0)-0284c7)
+![Version](https://img.shields.io/badge/Versión-2.0.0-0f172a)
+![Author](https://img.shields.io/badge/Autor-Pedro_Inca_%2F_Geo--DASST-1e3a8a)
 
-- **Autor:** Pedro Inca / Geo-DASST
+**Suite GeoAI para QGIS enfocada 100 % en Google Satellite Embeddings (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL` — AlphaEarth Foundations, resolución espacial de 10 m, 64 dimensiones `A00`–`A63`).**
+
+- **Autor:** Pedro Inca / Geo-DASST (`portador001@gmail.com`)
 - **Versión:** `2.0.0`
-- **Compatibilidad:** QGIS `3.22+` (probado en QGIS `3.44.16`)
-- **Repositorio:** https://github.com/isaccnew-rio/RS-World
+- **Compatibilidad:** QGIS `3.22+` (verificado en **QGIS `3.44.16-Solothurn`**)
+- **Licencia del software:** [GNU GPL v3.0 o posterior (`GPL-3.0-or-later`)](LICENSE) — requerida por compatibilidad con QGIS / PyQGIS.
+- **Licencia de los datos:** `CC-BY 4.0` (Google DeepMind / Google Earth Engine — *AlphaEarth Foundations*).
+- **Repositorio oficial:** https://github.com/isaccnew-rio/RS-World
 
 ---
 
 ## Descarga e instalación en QGIS
 
-### Opción 1 — Instalar desde ZIP (recomendado)
-1. Descarga **`RS World.zip`** directamente desde este repositorio:
-   - Haz clic en [`RS World.zip`](https://github.com/isaccnew-rio/RS-World/raw/main/RS%20World.zip) para descargarlo.
-2. En QGIS ve a **Complementos → Administrar e instalar complementos → Instalar a partir de ZIP**.
-3. Selecciona el archivo **`RS World.zip`** descargado y pulsa **Instalar complemento**.
-4. Activa **RS World (Remote Sensing World)** en la pestaña **Instalados** y ábrelo desde la barra de herramientas o en **Ráster → RS World**.
+### Opción 1 — Descarga directa de `RS World.zip` (recomendado, 1 clic)
 
-### Opción 2 — Clonar y ejecutar el instalador en Windows
-```bash
+1. Descarga el paquete compilado del complemento desde aquí:
+   - **[⬇️ Descargar `RS World.zip`](https://github.com/isaccnew-rio/RS-World/raw/main/RS%20World.zip)**
+2. Abre **QGIS** y dirígete a:
+   **Complementos → Administrar e instalar complementos → Instalar a partir de ZIP**.
+3. Selecciona el archivo **`RS World.zip`** descargado y pulsa **Instalar complemento**.
+4. Activa **RS World (Remote Sensing World)** en la pestaña **Instalados**.
+5. Abre el panel acoplable desde el icono **RS 64D** en la barra de herramientas o desde el menú **Ráster → RS World**.
+
+> [!IMPORTANT]
+> **No subas el ZIP completo del repositorio de GitHub (`RS-World-main.zip`) directamente a QGIS.** Si descargas el repositorio con el botón *Code → Download ZIP*, primero descomprímelo y selecciona el archivo **`RS World.zip`** que viene en su interior (su carpeta raíz interna es `RS World/` con `metadata.txt`).
+
+### Opción 2 — Clonar e instalar automáticamente en Windows
+
+```cmd
 git clone https://github.com/isaccnew-rio/RS-World.git
 cd RS-World
 instalar_en_qgis.bat
 ```
 
+### Opción 3 — Instalación manual multiplataforma
+
+Copia la carpeta `RS World` (no todo el repositorio) en el directorio de complementos Python de tu perfil activo de QGIS y reinicia QGIS:
+
+- **Windows:** `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\RS World`
+- **Linux:** `~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/RS World`
+- **macOS:** `~/Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins/RS World`
+
 ---
 
-## Requisitos de conexión a Google Earth Engine
+## Requisitos y configuración de Google Earth Engine
 
-- Se recomienda tener instalado el plugin oficial **Google Earth Engine** (`ee_plugin`) en QGIS, ya que **RS World** reutiliza automáticamente su librería `earthengine-api`, credenciales OAuth y `Google Cloud Project ID`.
-- También incluye su propia barra de conexión con botón **Conectar GEE** e **Iniciar sesión / Cambiar cuenta** mediante flujo OAuth local en el navegador.
-
----
-
-## Aplicaciones integradas (6 módulos sobre Embeddings 64-D)
-
-| # | Módulo | Descripción y fundamento |
-|---|---|---|
-| 1 | **Explorador Semántico RGB** | Visualiza combinaciones de las 64 bandas (`A00`–`A63`) a 10 m (2017–2024+) con presets rápidos (*Contraste General, Componentes Base, Hídrico/Criósfera, Morfología Urbana, Dosel y Biomasa*) y estiramiento configurable. |
-| 2 | **Búsqueda de Similitud y Análogos** | Digitaliza muestras (polígonos/puntos sin popup de atributos) sobre la vista RGB y segmenta cuerpos de interés (*zonas urbanas, lagos, nieve, páramo, análogos ambientales*) con **Similitud Coseno**, **Multi-prototipo** o **Euclidiana normalizada**, umbral dinámico en caché, cálculo de área (`ha`/`km²`) y vectorización opcional. |
-| 3 | **Clasificación Supervisada *Low-Shot*** | Entrena clasificadores multiclase en GEE (**Random Forest**, **k-NN**, **Gradient Boosting**, **CART**) con muy pocas muestras etiquetadas (*sparse labels*), entregando el mapa temático y el desglose de superficie por clase. |
-| 4 | **Clustering No Supervisado** | Descubre tipologías urbanas, ecológicas o hidrológicas sin etiquetas previas usando **`wekaKMeans`**, **`wekaXMeans`** (automático) o **`wekaLVQ`**. |
-| 5 | **Detección de Cambios Interanual** | Calcula la deriva vectorial anual (*Annual Vector Drift*, año $T_1$ vs $T_2$) mediante **Distancia Coseno** ($1 - \mathbf{u}_1\cdot\mathbf{u}_2$) o **Distancia Euclidiana** ($\|\mathbf{u}_2 - \mathbf{u}_1\|_2$), con umbral dinámico, porcentaje de área afectada y vectorización opcional. |
-| 6 | **Estaciones en Tierra / Calidad del Aire (ML)** | Basado en *Alvarez, Ulloa Vaca & Echeverria Llumipanta (2025)*. Empareja estaciones de monitoreo puntual (ej. $\text{NO}_2$, $\text{SO}_2$, $\text{PM}_{2.5}$) con embeddings 64-D usando **buffer espacial**, realiza validación cruzada (**LOOCV / 5-Fold CV**: $R^2$, RMSE, MAE y Top-5 bandas correlacionadas), exporta CSV opcional y genera el mapa continuo a **10 m** con **SVR (RBF)**, **RidgeCV**, **Random Forest** o **Gradient Boosting**. |
+1. **Cuenta y Project ID de Google Earth Engine:**
+   - Necesitas una cuenta registrada en [Google Earth Engine](https://earthengine.google.com/) y un **Google Cloud Project ID** habilitado para Earth Engine.
+2. **Integración híbrida con `ee_plugin`:**
+   - Se recomienda tener instalado el complemento oficial **Google Earth Engine** (`ee_plugin`) desde el repositorio de QGIS.
+   - **RS World** detecta y reutiliza automáticamente su librería `earthengine-api` (`ee_plugin/extlibs`), tus credenciales OAuth y tu `Project ID` guardado.
+   - También incorpora su propia barra de conexión (**Conectar GEE** e **Iniciar sesión / Cambiar cuenta**) mediante flujo OAuth PKCE local en el navegador.
+3. **Dependencias Python (ya incluidas en QGIS estándar):**
+   - `numpy`, `scipy`, `scikit-learn`, `osgeo.gdal`, `requests`, `PyQt5` (`qgis.PyQt`).
 
 ---
 
 ## Delimitación del Área de Estudio (AOI)
 
-- **Vista actual del mapa.**
-- **Coordenadas:** `EPSG:4326` por defecto (o cualquier CRS proyectado como `EPSG:32717`) + herramienta interactiva **"Dibujar rectángulo en mapa"**.
-- **Vector:** Capa de polígonos del proyecto (o solo entidades seleccionadas) o archivo `.shp`, `.gpkg`, `.geojson`.
+El panel **Área de Estudio (AOI)** permite definir la región de análisis mediante tres modalidades:
+
+- **Vista actual del mapa:** Usa la extensión visible del lienzo de QGIS (reproyectada automáticamente a `EPSG:4326` para consultas en GEE).
+- **Coordenadas:** Entrada por defecto en geográficas **`EPSG:4326`** (compatible globalmente sin ambigüedad de zonas UTM), con selector `QgsProjectionSelectionWidget` para cambiar a cualquier CRS proyectado (por ejemplo `EPSG:32717` — WGS 84 / UTM 17S), más herramienta interactiva **"Dibujar rectángulo en mapa"** y botón **"Copiar vista actual"**.
+- **Vector:** Selecciona una capa poligonal cargada en el proyecto (opción *solo entidades seleccionadas*) o abre un archivo `.shp`, `.gpkg` o `.geojson`.
 
 ---
 
-## Referencias científicas
+## Guía detallada de los 6 módulos científicos
 
-1. Brown, C. F., et al. (2025). *AlphaEarth Foundations: An embedding field model for accurate and efficient global mapping from sparse label data*. arXiv:2507.22291.
-2. Alvarez, C. I., Ulloa Vaca, C. A., & Echeverria Llumipanta, N. A. (2025). *Machine Learning for Urban Air Quality Prediction Using Google AlphaEarth Foundations Satellite Embeddings: A Case Study of Quito, Ecuador*. **Remote Sensing**, 17(20), 3472. https://doi.org/10.3390/rs17203472
-3. Google Earth Engine Data Catalog — `GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL`.
+| # | Módulo | Base matemática / algoritmo | Flujo recomendado |
+|---|---|---|---|
+| 1 | **Explorador Semántico RGB** | Composición visual de 3 bandas entre `A00`–`A63` (vectores unitarios 10 m, 2017–2024+). | Carga el AOI con presets (*Contraste General, Componentes Base, Hídrico/Criósfera, Morfología Urbana, Dosel y Biomasa*) y estiramiento `[-0.30, 0.30]` antes de digitalizar muestras. |
+| 2 | **Búsqueda de Similitud y Análogos** | Producto punto / similitud coseno ($\mathbf{u}\cdot\hat{\mathbf{v}}$), multi-prototipo ($\max_i \mathbf{u}\cdot\hat{\mathbf{v}}_i$, ≤ 25 muestras) o similitud euclidiana normalizada ($1 - \frac{1}{2}\|\mathbf{u}-\hat{\mathbf{v}}\|_2$). | Crea una capa rápida (sin formulario emergente), dibuja polígonos/puntos sobre el RGB (ej. *zonas urbanas, lagos, nieve, páramo*), segmenta y ajusta el umbral (`0.75–0.90` típico) al instante usando caché. Vectorización opcional a polígonos. |
+| 3 | **Clasificación Supervisada *Low-Shot*** | Entrenamiento sobre las 64 bandas en GEE con `smileRandomForest`, `smileKNN`, `smileGradientTreeBoost` o `smileCart`. | Crea la plantilla `Muestras_Multiclase`, etiqueta al menos 2 clases en el campo `clase` (con pocas muestras por clase *sparse labels*) y obtén el mapa temático + áreas en `ha` y `km²` por clase. |
+| 4 | **Clustering No Supervisado** | Particionamiento automático del espacio latente 64-D con `wekaKMeans`, `wekaXMeans` (K automático) o `wekaLVQ`. | Selecciona año, algoritmo, `K` (2–20) y n.º de píxeles muestra para descubrir tipologías urbanas, agrícolas, forestales o hidrológicas sin muestras previas. |
+| 5 | **Detección de Cambios Interanual** | Deriva vectorial anual (*Annual Vector Drift*) entre $T_1$ y $T_2$: **Distancia Coseno** ($1 - \mathbf{u}_{T_1}\cdot\mathbf{u}_{T_2} \in [0,2]$) o **Distancia Euclidiana** ($\|\mathbf{u}_{T_2}-\mathbf{u}_{T_1}\|_2$). | Compara por ejemplo `2019` vs `2024`, ajusta el umbral de cambio (`0.20–0.40` típico en distancia coseno) con caché, reporta área cambiada (`ha`, `km²`, `% AOI`) y vectoriza zonas de cambio. |
+| 6 | **Estaciones en Tierra / Calidad del Aire (ML)** | Emparejamiento espacial estación–embedding con **buffer** (`0–2000 m`), validación cruzada en `scikit-learn` (**LOOCV** si $N \le 25$, **5-Fold CV** si $N > 25$) y predicción a 10 m en GEE con **SVR (RBF)**, **RidgeCV**, **Random Forest** o **Gradient Boosting**. | Basado en *Alvarez, Ulloa Vaca & Echeverria Llumipanta (2025, Quito)*. Carga tus estaciones puntuales (ej. $\text{NO}_2$, $\text{SO}_2$, $\text{PM}_{2.5}$, $\text{CO}$, $\text{O}_3$), define el campo numérico y buffer (ej. `100 m`), revisa $R^2$, RMSE, MAE y Top-5 bandas correlacionadas, exporta CSV opcional y genera el mapa continuo a 10 m. |
+
+> [!TIP]
+> **Consejo de digitalización:** En los módulos 2, 3 y 6, **RS World** lee directamente las geometrías desde el *edit buffer* de QGIS, por lo que puedes dibujar tus muestras o estaciones y ejecutar el algoritmo sin necesidad de guardar cambios previamente en disco.
 
 ---
 
-## Estructura del repositorio
+## Arquitectura del repositorio
 
 ```text
 RS-World/
 ├── RS World/
-│   ├── __init__.py
-│   ├── metadata.txt
-│   ├── plugin.py
-│   ├── icon.svg / icon.png
+│   ├── __init__.py                  # Punto de entrada classFactory y bootstrap de ee_plugin
+│   ├── metadata.txt                 # Metadatos oficiales QGIS (v2.0.0, GPL-3.0+, URLs reales)
+│   ├── plugin.py                    # Integración con barra de herramientas y menú Ráster
+│   ├── icon.svg / icon.png          # Icono GeoAI 64-D
+│   ├── LICENSE                      # Licencia GNU GPL v3.0+ incluida en el paquete
 │   ├── core/
-│   │   ├── gee_manager.py
-│   │   ├── aoi_manager.py
-│   │   ├── embedding_core.py
-│   │   ├── embedding_ml.py
-│   │   ├── embedding_change.py
-│   │   └── embedding_regression.py
+│   │   ├── gee_manager.py           # Autenticación híbrida GEE, capas XYZ y descarga GeoTIFF
+│   │   ├── aoi_manager.py           # Gestión de AOI (vista, coordenadas + CRS + dibujo, vector)
+│   │   ├── embedding_core.py        # Mosaicos anuales, Explorador RGB y Búsqueda de Similitud
+│   │   ├── embedding_ml.py          # Clasificación supervisada low-shot y Clustering Weka
+│   │   ├── embedding_change.py      # Detección de cambios interanual por deriva vectorial
+│   │   └── embedding_regression.py  # Predicción ML con estaciones en tierra + LOOCV/K-Fold
 │   └── ui/
-│       └── main_dock.py
-├── RS World.zip
-├── instalar_en_qgis.bat
+│       └── main_dock.py             # Panel acoplable QDockWidget de 6 pestañas en español
+├── RS World.zip                     # Paquete listo para instalar desde ZIP en QGIS
+├── instalar_en_qgis.bat             # Instalador automático en un clic para Windows
 ├── tests/
-│   └── verify_plugin.py
-├── LICENSE
+│   └── verify_plugin.py             # Suite de pruebas automatizadas en QGIS Python
+├── .gitignore
+├── LICENSE                          # Licencia GNU GPL v3.0+ (raíz del repositorio)
 └── README.md
 ```
 
+---
+
 ## Verificación automatizada
+
+Para ejecutar la suite de verificación técnica usando el entorno Python nativo de QGIS:
 
 ```cmd
 "C:\Program Files\QGIS 3.44.16\bin\python-qgis-ltr.bat" "tests\verify_plugin.py"
 ```
 
-## Licencia
+---
 
-Distribuido bajo licencia **MIT** — Pedro Inca / Geo-DASST.
+## Referencias científicas
+
+1. Brown, C. F., Kazmierski, M. R., Pasquarella, V. J., Rucklidge, W. J., Samsikova, M., Zhang, C., et al. (2025). *AlphaEarth Foundations: An embedding field model for accurate and efficient global mapping from sparse label data*. arXiv:2507.22291. https://arxiv.org/abs/2507.22291
+2. Alvarez, C. I., Ulloa Vaca, C. A., & Echeverria Llumipanta, N. A. (2025). *Machine Learning for Urban Air Quality Prediction Using Google AlphaEarth Foundations Satellite Embeddings: A Case Study of Quito, Ecuador*. **Remote Sensing**, 17(20), 3472. https://doi.org/10.3390/rs17203472
+3. Google Earth Engine Data Catalog — *Satellite Embedding V1 Annual* (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL`).
+
+---
+
+## Cómo citar este software
+
+### APA
+> Inca, P. / Geo-DASST. (2026). *RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS* (Versión 2.0.0) [Software]. GitHub. https://github.com/isaccnew-rio/RS-World
+
+### BibTeX
+```bibtex
+@software{inca_2026_rsworld,
+  author       = {Inca, Pedro and {Geo-DASST}},
+  title        = {{RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS}},
+  year         = {2026},
+  version      = {2.0.0},
+  url          = {https://github.com/isaccnew-rio/RS-World},
+  license      = {GPL-3.0-or-later}
+}
+```
+
+---
+
+## Licencia y atribución de datos
+
+- **Software (`RS World`):** Distribuido bajo la licencia **GNU General Public License v3.0 o posterior (`GPL-3.0-or-later`)** — consulta el archivo [`LICENSE`](LICENSE). Esta licencia garantiza el cumplimiento legal y las directrices oficiales de QGIS.org para complementos construidos sobre QGIS y PyQGIS.
+- **Conjunto de datos (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL`):** Los embeddings de *AlphaEarth Foundations* son proporcionados por Google DeepMind / Google Earth Engine bajo licencia **Creative Commons Attribution 4.0 International (`CC-BY 4.0`)**.
+- **Plataforma en la nube:** El acceso y procesamiento a través de Google Earth Engine está sujeto a los [Términos de Servicio de Google Earth Engine](https://earthengine.google.com/terms/).
