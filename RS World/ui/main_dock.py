@@ -1,9 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Panel acoplable (QDockWidget) de RS World (Remote Sensing World) — 100 % Satellite Embeddings."""
+"""Panel acoplable (QDockWidget) de RS World (Remote Sensing World) — 100 % Satellite Embeddings.
+
+v2.1.0:
+- Ejecución asíncrona en segundo plano (QThread) para evitar que QGIS se congele.
+- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.1.0`.
+- Pestaña 5 (Cambios) con umbrales calibrados (0.08 coseno / 0.35 euclidiana) y auto-umbral P95.
+"""
 
 import os
 from datetime import datetime
-from typing import Optional
+from typing import Callable, Optional
 
 from qgis.core import (
     Qgis,
@@ -49,7 +55,11 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from ..core.aoi_manager import AOIManager, AOIResult, CanvasRectMapTool
-from ..core.embedding_change import CHANGE_METRICS, EmbeddingChangeProcessor
+from ..core.embedding_change import (
+    CHANGE_METRICS,
+    DEFAULT_THRESHOLDS,
+    EmbeddingChangeProcessor,
+)
 from ..core.embedding_core import (
     CLASS_PRESETS,
     EMBEDDING_BANDS,
@@ -58,17 +68,20 @@ from ..core.embedding_core import (
     create_multiclass_template_layer,
     create_single_class_sample_layer,
     create_station_template_layer,
+    extract_geometries_4326,
 )
 from ..core.embedding_ml import (
     CLASSIFIER_LABELS,
     CLUSTERER_LABELS,
     EmbeddingMLProcessor,
+    _extract_labeled_features_4326,
 )
 from ..core.embedding_regression import (
     REGRESSION_MODELS,
     StationRegressionProcessor,
 )
 from ..core.gee_manager import GEEManager
+from ..core.worker import GEEWorkerThread
 
 
 class RSWorldDock(QDockWidget):
@@ -88,6 +101,7 @@ class RSWorldDock(QDockWidget):
 
         self._rect_tool: Optional[CanvasRectMapTool] = None
         self._prev_map_tool = None
+        self._worker: Optional[GEEWorkerThread] = None
 
         self._build_ui()
         self._wire_signals()
@@ -120,12 +134,22 @@ class RSWorldDock(QDockWidget):
         self.tabs.addTab(self._build_regression_tab(), "6. Estaciones ML")
         root.addWidget(self.tabs)
 
+        prog_row = QHBoxLayout()
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
-        self.progress.setMaximumHeight(8)
+        self.progress.setMaximumHeight(9)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
-        root.addWidget(self.progress)
+        self.btn_cancel_job = QPushButton("Cancelar")
+        self.btn_cancel_job.setMaximumWidth(78)
+        self.btn_cancel_job.setVisible(False)
+        self.btn_cancel_job.setStyleSheet(
+            "QPushButton { background-color: #64748b; color: white; padding: 2px 6px; border-radius: 3px; font-size: 8pt; }"
+            "QPushButton:hover { background-color: #475569; }"
+        )
+        prog_row.addWidget(self.progress, 1)
+        prog_row.addWidget(self.btn_cancel_job)
+        root.addLayout(prog_row)
 
         root.addWidget(self._build_log_group())
         root.addStretch(1)
@@ -155,12 +179,12 @@ class RSWorldDock(QDockWidget):
         sub.setStyleSheet("color: #38bdf8; font-size: 8.5pt;")
         sub.setWordWrap(True)
 
-        author = QLabel("Autor: Pedro Inca / Geo-DASST  •  v2.0.1")
-        author.setStyleSheet("color: #94a3b8; font-size: 7.8pt;")
+        self.lbl_header_author = QLabel("Geo-DASST  •  v2.1.0")
+        self.lbl_header_author.setStyleSheet("color: #94a3b8; font-size: 7.9pt;")
 
         layout.addWidget(title)
         layout.addWidget(sub)
-        layout.addWidget(author)
+        layout.addWidget(self.lbl_header_author)
         return frame
 
     def _build_connection_group(self) -> QGroupBox:
@@ -529,8 +553,9 @@ class RSWorldDock(QDockWidget):
         form.setSpacing(5)
 
         info = QLabel(
-            "Mide la deriva vectorial entre dos años (Annual Vector Drift) para detectar "
-            "expansión urbana, deforestación, incendios o variaciones hídricas."
+            "Mide la deriva vectorial entre dos años (Annual Vector Drift) sin artefactos "
+            "de borde. Para 1 año consecutivo (ej. 2023→2024) use ~0.06–0.10 en Coseno "
+            "o active Auto-umbral (Percentil 95)."
         )
         info.setWordWrap(True)
         info.setStyleSheet("color: #334155; font-size: 8.2pt;")
@@ -553,18 +578,21 @@ class RSWorldDock(QDockWidget):
         cthr_row = QHBoxLayout()
         self.slider_chg_thr = QSlider(Qt.Horizontal)
         self.slider_chg_thr.setRange(1, 200)
-        self.slider_chg_thr.setValue(25)
+        self.slider_chg_thr.setValue(8)
         self.spin_chg_thr = QDoubleSpinBox()
         self.spin_chg_thr.setRange(0.01, 2.00)
-        self.spin_chg_thr.setSingleStep(0.02)
-        self.spin_chg_thr.setValue(0.25)
+        self.spin_chg_thr.setSingleStep(0.01)
+        self.spin_chg_thr.setValue(0.08)
         cthr_row.addWidget(self.slider_chg_thr, 1)
         cthr_row.addWidget(self.spin_chg_thr)
         form.addRow("Umbral de cambio:", cthr_row)
 
+        self.chk_chg_auto_p95 = QCheckBox("Usar auto-umbral (Percentil 95 del AOI)")
+        self.chk_chg_auto_p95.setChecked(False)
         self.chk_chg_mag = QCheckBox("Mostrar mapa continuo de magnitud")
         self.chk_chg_mag.setChecked(True)
         self.chk_chg_vec = QCheckBox("Vectorizar polígonos de cambio")
+        form.addRow(self.chk_chg_auto_p95)
         form.addRow(self.chk_chg_mag)
         form.addRow(self.chk_chg_vec)
 
@@ -680,12 +708,27 @@ class RSWorldDock(QDockWidget):
         sp.setValue(default_year)
         return sp
 
+    def _action_buttons(self):
+        return (
+            self.btn_load_rgb,
+            self.btn_run_sim,
+            self.btn_rethreshold_sim,
+            self.btn_run_clf,
+            self.btn_run_clu,
+            self.btn_run_chg,
+            self.btn_rethreshold_chg,
+            self.btn_run_reg,
+            self.btn_connect,
+            self.btn_reauth,
+        )
+
     # ------------------------------------------------------------------
     # Señales e inicialización
     # ------------------------------------------------------------------
     def _wire_signals(self) -> None:
         self.btn_connect.clicked.connect(lambda: self._on_connect_gee(False))
         self.btn_reauth.clicked.connect(lambda: self._on_connect_gee(True))
+        self.btn_cancel_job.clicked.connect(self._on_cancel_job)
 
         self.aoi_mode_group.buttonClicked[int].connect(self.aoi_stack.setCurrentIndex)
         self.btn_draw_rect.clicked.connect(self._on_start_draw_rect)
@@ -720,6 +763,8 @@ class RSWorldDock(QDockWidget):
         self.btn_run_clu.clicked.connect(self._on_run_clu)
 
         # Tab 5
+        self.cmb_chg_metric.currentIndexChanged.connect(self._on_chg_metric_changed)
+        self.chk_chg_auto_p95.toggled.connect(self._on_chg_auto_toggled)
         self.slider_chg_thr.valueChanged.connect(
             lambda v: self._sync_spin(self.spin_chg_thr, v / 100.0)
         )
@@ -739,6 +784,7 @@ class RSWorldDock(QDockWidget):
         self._on_rgb_preset_changed(self.cmb_rgb_preset.currentText())
         self._on_clf_algo_changed()
         self._on_clu_algo_changed()
+        self._on_chg_metric_changed()
         if self.cmb_clf_layer.currentLayer() is not None:
             self.cmb_clf_field.setLayer(self.cmb_clf_layer.currentLayer())
         if self.cmb_reg_layer.currentLayer() is not None:
@@ -765,7 +811,7 @@ class RSWorldDock(QDockWidget):
         slider.blockSignals(False)
 
     # ------------------------------------------------------------------
-    # Feedback / Helpers
+    # Feedback & Ejecución Asíncrona (QThread)
     # ------------------------------------------------------------------
     def log(self, message: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
@@ -786,15 +832,65 @@ class RSWorldDock(QDockWidget):
             title, message, level=lvl_map.get(level, Qgis.Info), duration=6
         )
 
-    def _set_busy(self, busy: bool) -> None:
+    def _set_busy(self, busy: bool, cancellable: bool = False) -> None:
+        for btn in self._action_buttons():
+            btn.setEnabled(not busy)
+        self.btn_cancel_job.setVisible(busy and cancellable)
         if busy:
             self.progress.setRange(0, 0)
-            self.setCursor(Qt.WaitCursor)
         else:
             self.progress.setRange(0, 100)
             self.progress.setValue(0)
-            self.unsetCursor()
         QCoreApplication.processEvents()
+
+    def _run_async(
+        self,
+        title: str,
+        worker_fn: Callable[[Callable[[str], None]], object],
+        on_success: Callable[[object], None],
+    ) -> None:
+        """Ejecuta `worker_fn` en segundo plano sin congelar la interfaz de QGIS."""
+        if self._worker is not None and self._worker.isRunning():
+            self._notify(
+                title,
+                "Ya hay un geoproceso en ejecución. Espere o pulse Cancelar.",
+                "warning",
+            )
+            return
+
+        self._set_busy(True, cancellable=True)
+        worker = GEEWorkerThread(worker_fn, parent=self)
+        self._worker = worker
+
+        def _cleanup() -> None:
+            if self._worker is worker:
+                self._worker = None
+            self._set_busy(False)
+            worker.deleteLater()
+
+        def _handle_ok(payload: object) -> None:
+            try:
+                on_success(payload)
+            except Exception as exc:
+                self._notify(f"Error {title}", str(exc), "error")
+            finally:
+                _cleanup()
+
+        def _handle_err(err_msg: str) -> None:
+            self._notify(f"Error {title}", err_msg, "error")
+            _cleanup()
+
+        worker.log_message.connect(self.log)
+        worker.succeeded.connect(_handle_ok)
+        worker.failed.connect(_handle_err)
+        worker.start()
+
+    def _on_cancel_job(self) -> None:
+        if self._worker is not None:
+            self._worker.cancel()
+            self._worker = None
+        self._set_busy(False)
+        self.log("Operación cancelada por el usuario (el hilo remoto finalizará en segundo plano).")
 
     def _update_gee_status_label(self, ok: bool, msg: str) -> None:
         color = "#15803d" if ok else "#b45309"
@@ -840,7 +936,7 @@ class RSWorldDock(QDockWidget):
     # Handlers: GEE & AOI
     # ------------------------------------------------------------------
     def _on_connect_gee(self, force_reauth: bool = False) -> None:
-        self._set_busy(True)
+        self._set_busy(True, cancellable=False)
         try:
             ok, msg = self.gee.authenticate_and_init(
                 project_id=self.edit_project_id.text().strip(),
@@ -908,7 +1004,7 @@ class RSWorldDock(QDockWidget):
             self._notify("AOI", str(exc), "error")
 
     # ------------------------------------------------------------------
-    # Handlers: Tabs 1–6
+    # Handlers: Tabs 1–6 (todos con ejecución en segundo plano)
     # ------------------------------------------------------------------
     def _on_rgb_preset_changed(self, preset_name: str) -> None:
         if preset_name in RGB_PRESETS and preset_name != "Personalizado":
@@ -918,25 +1014,34 @@ class RSWorldDock(QDockWidget):
             self.cmb_band_b.setCurrentText(b)
 
     def _on_load_rgb(self) -> None:
-        self._set_busy(True)
         try:
             self._ensure_gee()
             aoi = self.get_current_aoi()
-            self.core_proc.load_rgb_preview(
-                aoi=aoi,
-                year=self.spin_rgb_year.value(),
-                band_r=self.cmb_band_r.currentText(),
-                band_g=self.cmb_band_g.currentText(),
-                band_b=self.cmb_band_b.currentText(),
-                vmin=self.spin_rgb_min.value(),
-                vmax=self.spin_rgb_max.value(),
-                log_fn=self.log,
-            )
-            self._notify("RS World", "Vista previa RGB lista en el mapa.", "success")
+            year = self.spin_rgb_year.value()
+            br = self.cmb_band_r.currentText()
+            bg = self.cmb_band_g.currentText()
+            bb = self.cmb_band_b.currentText()
+            vmin = self.spin_rgb_min.value()
+            vmax = self.spin_rgb_max.value()
         except Exception as exc:
             self._notify("Error RGB", str(exc), "error")
-        finally:
-            self._set_busy(False)
+            return
+
+        def _work(log_fn):
+            return self.core_proc.compute_rgb_payload(
+                aoi=aoi, year=year, band_r=br, band_g=bg, band_b=bb,
+                vmin=vmin, vmax=vmax, log_fn=log_fn,
+            )
+
+        def _done(payload):
+            self.gee.materialize_ee_layer_spec(payload["layer_spec"])
+            self._notify(
+                "RS World",
+                f"Vista previa RGB cargada ({payload['count']} tesela(s)): {br}/{bg}/{bb} ({year}).",
+                "success",
+            )
+
+        self._run_async("RGB", _work, _done)
 
     def _on_class_preset_changed(self, preset_name: str) -> None:
         if preset_name in CLASS_PRESETS:
@@ -962,36 +1067,44 @@ class RSWorldDock(QDockWidget):
             self._notify("Error Muestras", str(exc), "error")
 
     def _on_run_sim(self, use_cache: bool = False) -> None:
-        self._set_busy(True)
         try:
             self._ensure_gee()
             aoi = self.get_current_aoi()
             layer = self.cmb_sim_layer.currentLayer()
             if layer is None:
                 raise ValueError("Seleccione o cree una capa de muestras.")
-            res = self.core_proc.segment_similarity(
-                aoi=aoi,
-                training_layer=layer,
-                year=self.spin_sim_year.value(),
-                class_name=self.edit_class_name.text().strip() or "Cuerpo_Interes",
-                color_hex=self.btn_class_color.color().name(),
-                threshold=self.spin_sim_thr.value(),
-                metric=self.cmb_sim_metric.currentData(),
-                selected_only=self.chk_sim_selected.isChecked(),
-                show_similarity_layer=self.chk_show_sim_map.isChecked(),
-                vectorize_result=self.chk_sim_vectorize.isChecked(),
-                use_cache=use_cache,
-                log_fn=self.log,
+            selected_only = self.chk_sim_selected.isChecked()
+            geojsons, kind = extract_geometries_4326(layer, selected_only=selected_only)
+            layer_id = layer.id()
+            year = self.spin_sim_year.value()
+            class_name = self.edit_class_name.text().strip() or "Cuerpo_Interes"
+            color_hex = self.btn_class_color.color().name()
+            threshold = self.spin_sim_thr.value()
+            metric = self.cmb_sim_metric.currentData()
+            show_sim = self.chk_show_sim_map.isChecked()
+            vectorize = self.chk_sim_vectorize.isChecked()
+        except Exception as exc:
+            self._notify("Error Similitud", str(exc), "error")
+            return
+
+        def _work(log_fn):
+            return self.core_proc.compute_similarity_payload(
+                aoi=aoi, geojsons=geojsons, kind=kind, layer_id=layer_id,
+                year=year, class_name=class_name, color_hex=color_hex,
+                threshold=threshold, metric=metric, selected_only=selected_only,
+                show_similarity_layer=show_sim, vectorize_result=vectorize,
+                use_cache=use_cache, log_fn=log_fn,
             )
+
+        def _done(payload):
+            res = self.core_proc.materialize_similarity_payload(payload)
             msg = (
                 f"Similitud '{res.class_name}' (≥{res.threshold:.2f}, {res.sample_count} muestras): "
                 f"{res.area_ha:,.2f} ha ({res.area_km2:,.2f} km²)"
             )
             self._notify("Similitud", msg, "success")
-        except Exception as exc:
-            self._notify("Error Similitud", str(exc), "error")
-        finally:
-            self._set_busy(False)
+
+        self._run_async("Similitud", _work, _done)
 
     def _on_clf_algo_changed(self) -> None:
         key = self.cmb_clf_algo.currentData()
@@ -1027,7 +1140,6 @@ class RSWorldDock(QDockWidget):
             self._notify("Error Clasificación", str(exc), "error")
 
     def _on_run_clf(self) -> None:
-        self._set_busy(True)
         try:
             self._ensure_gee()
             aoi = self.get_current_aoi()
@@ -1035,24 +1147,32 @@ class RSWorldDock(QDockWidget):
             field = self.cmb_clf_field.currentField()
             if layer is None or not field:
                 raise ValueError("Seleccione la capa de entrenamiento y el campo de clase.")
-            res = self.ml_proc.run_supervised_classification(
-                aoi=aoi,
-                training_layer=layer,
-                class_field=field,
-                year=self.spin_clf_year.value(),
-                classifier_type=self.cmb_clf_algo.currentData(),
-                hyperparam=self.spin_clf_param.value(),
-                selected_only=self.chk_clf_selected.isChecked(),
-                log_fn=self.log,
+            items, id_to_label = _extract_labeled_features_4326(
+                layer, field, selected_only=self.chk_clf_selected.isChecked()
             )
-            lines = [f"Clasificación {res.classifier_type.upper()} ({res.sample_count} píxeles):"]
-            for cid, lbl, hex_c, ha, km2 in res.class_summary:
-                lines.append(f"  [{cid}] {lbl} ({hex_c}): {ha:,.1f} ha ({km2:,.2f} km²)")
-            self._notify("Clasificación", "\n".join(lines), "success")
+            year = self.spin_clf_year.value()
+            algo = self.cmb_clf_algo.currentData()
+            hp = self.spin_clf_param.value()
         except Exception as exc:
             self._notify("Error Clasificación", str(exc), "error")
-        finally:
-            self._set_busy(False)
+            return
+
+        def _work(log_fn):
+            return self.ml_proc.compute_classification_payload(
+                aoi=aoi, items=items, id_to_label=id_to_label,
+                year=year, classifier_type=algo, hyperparam=hp, log_fn=log_fn,
+            )
+
+        def _done(payload):
+            self.gee.materialize_ee_layer_spec(payload["layer_spec"])
+            lines = [
+                f"Clasificación {payload['classifier_type'].upper()} ({payload['sample_count']} píxeles):"
+            ]
+            for cid, lbl, hex_c, ha, km2 in payload["class_summary"]:
+                lines.append(f"  [{cid}] {lbl} ({hex_c}): {ha:,.1f} ha ({km2:,.2f} km²)")
+            self._notify("Clasificación", "\n".join(lines), "success")
+
+        self._run_async("Clasificación", _work, _done)
 
     def _on_clu_algo_changed(self) -> None:
         key = self.cmb_clu_algo.currentData()
@@ -1061,52 +1181,87 @@ class RSWorldDock(QDockWidget):
         )
 
     def _on_run_clu(self) -> None:
-        self._set_busy(True)
         try:
             self._ensure_gee()
             aoi = self.get_current_aoi()
-            res = self.ml_proc.run_unsupervised_clustering(
-                aoi=aoi,
-                year=self.spin_clu_year.value(),
-                algorithm=self.cmb_clu_algo.currentData(),
-                n_clusters=self.spin_clu_k.value(),
-                n_samples=self.spin_clu_samples.value(),
-                log_fn=self.log,
-            )
-            lines = [f"Clustering {res.algorithm.upper()}: {res.n_clusters_found} grupos"]
-            for cid, hex_c, ha, km2 in res.cluster_summary:
-                lines.append(f"  Clúster {cid} ({hex_c}): {ha:,.1f} ha ({km2:,.2f} km²)")
-            self._notify("Clustering", "\n".join(lines), "success")
+            year = self.spin_clu_year.value()
+            algo = self.cmb_clu_algo.currentData()
+            k = self.spin_clu_k.value()
+            nsamp = self.spin_clu_samples.value()
         except Exception as exc:
             self._notify("Error Clustering", str(exc), "error")
-        finally:
-            self._set_busy(False)
+            return
+
+        def _work(log_fn):
+            return self.ml_proc.compute_clustering_payload(
+                aoi=aoi, year=year, algorithm=algo, n_clusters=k,
+                n_samples=nsamp, log_fn=log_fn,
+            )
+
+        def _done(payload):
+            self.gee.materialize_ee_layer_spec(payload["layer_spec"])
+            lines = [
+                f"Clustering {payload['algorithm'].upper()}: {payload['n_clusters_found']} grupos"
+            ]
+            for cid, hex_c, ha, km2 in payload["cluster_summary"]:
+                lines.append(f"  Clúster {cid} ({hex_c}): {ha:,.1f} ha ({km2:,.2f} km²)")
+            self._notify("Clustering", "\n".join(lines), "success")
+
+        self._run_async("Clustering", _work, _done)
+
+    def _on_chg_metric_changed(self) -> None:
+        metric = self.cmb_chg_metric.currentData()
+        default_thr = DEFAULT_THRESHOLDS.get(metric, 0.08)
+        self._sync_spin(self.spin_chg_thr, default_thr)
+        self._sync_slider(self.slider_chg_thr, int(round(default_thr * 100)))
+
+    def _on_chg_auto_toggled(self, checked: bool) -> None:
+        self.slider_chg_thr.setEnabled(not checked)
+        self.spin_chg_thr.setEnabled(not checked)
 
     def _on_run_change(self, use_cache: bool = False) -> None:
-        self._set_busy(True)
         try:
             self._ensure_gee()
             aoi = self.get_current_aoi()
-            res = self.change_proc.detect_changes(
-                aoi=aoi,
-                year1=self.spin_chg_y1.value(),
-                year2=self.spin_chg_y2.value(),
-                metric=self.cmb_chg_metric.currentData(),
-                threshold=self.spin_chg_thr.value(),
-                show_magnitude_layer=self.chk_chg_mag.isChecked(),
-                vectorize_result=self.chk_chg_vec.isChecked(),
-                use_cache=use_cache,
-                log_fn=self.log,
-            )
-            msg = (
-                f"Cambio {res.year1}→{res.year2} (≥{res.threshold:.2f}): "
-                f"{res.changed_ha:,.2f} ha ({res.changed_km2:,.2f} km², {res.changed_pct:.1f}% AOI)"
-            )
-            self._notify("Detección de cambios", msg, "success")
+            y1 = self.spin_chg_y1.value()
+            y2 = self.spin_chg_y2.value()
+            metric = self.cmb_chg_metric.currentData()
+            thr = self.spin_chg_thr.value()
+            auto_p95 = self.chk_chg_auto_p95.isChecked()
+            show_mag = self.chk_chg_mag.isChecked()
+            vec = self.chk_chg_vec.isChecked()
         except Exception as exc:
             self._notify("Error Cambios", str(exc), "error")
-        finally:
-            self._set_busy(False)
+            return
+
+        def _work(log_fn):
+            return self.change_proc.compute_change_payload(
+                aoi=aoi, year1=y1, year2=y2, metric=metric, threshold=thr,
+                auto_threshold_p95=auto_p95, show_magnitude_layer=show_mag,
+                vectorize_result=vec, use_cache=use_cache, log_fn=log_fn,
+            )
+
+        def _done(payload):
+            res = self.change_proc.materialize_change_payload(payload)
+            if auto_p95:
+                self._sync_spin(self.spin_chg_thr, round(res.threshold, 3))
+                self._sync_slider(self.slider_chg_thr, int(round(res.threshold * 100)))
+            st = res.stats
+            st_txt = ""
+            if st.get("p50") is not None and st.get("p95") is not None:
+                st_txt = (
+                    f"\n  Distribución deriva: p50={st['p50']:.3f} | "
+                    f"p95={st['p95']:.3f} | p98={st.get('p98', 0.0):.3f} | "
+                    f"máx={st.get('max', 0.0):.3f}"
+                )
+            msg = (
+                f"Cambio {res.year1}→{res.year2} (≥{res.threshold:.3f}): "
+                f"{res.changed_ha:,.2f} ha ({res.changed_km2:,.2f} km², {res.changed_pct:.1f}% AOI)"
+                + st_txt
+            )
+            self._notify("Detección de cambios", msg, "success")
+
+        self._run_async("Cambios", _work, _done)
 
     def _on_create_station_layer(self) -> None:
         try:
@@ -1132,7 +1287,6 @@ class RSWorldDock(QDockWidget):
             self.edit_reg_csv.setText(path)
 
     def _on_run_reg(self) -> None:
-        self._set_busy(True)
         try:
             self._ensure_gee()
             aoi = self.get_current_aoi()
@@ -1140,28 +1294,36 @@ class RSWorldDock(QDockWidget):
             field = self.cmb_reg_field.currentField()
             if layer is None or not field:
                 raise ValueError("Seleccione la capa de estaciones y el campo numérico.")
-            csv_path = self.edit_reg_csv.text().strip() or None
-            res = self.reg_proc.run_station_prediction(
-                aoi=aoi,
-                station_layer=layer,
-                target_field=field,
-                year=self.spin_reg_year.value(),
-                buffer_m=float(self.spin_reg_buffer.value()),
-                model_type=self.cmb_reg_model.currentData(),
-                smooth_radius_m=float(self.spin_reg_smooth.value()),
-                selected_only=self.chk_reg_selected.isChecked(),
-                export_csv_path=csv_path,
-                log_fn=self.log,
+            records = self.reg_proc.extract_station_records(
+                layer, target_field=field, selected_only=self.chk_reg_selected.isChecked()
             )
-            cv = res.cv_report
+            year = self.spin_reg_year.value()
+            buffer_m = float(self.spin_reg_buffer.value())
+            model_type = self.cmb_reg_model.currentData()
+            smooth_m = float(self.spin_reg_smooth.value())
+            csv_path = self.edit_reg_csv.text().strip() or None
+        except Exception as exc:
+            self._notify("Error Estaciones ML", str(exc), "error")
+            return
+
+        def _work(log_fn):
+            return self.reg_proc.compute_regression_payload(
+                aoi=aoi, records=records, target_field=field, year=year,
+                buffer_m=buffer_m, model_type=model_type, smooth_radius_m=smooth_m,
+                export_csv_path=csv_path, log_fn=log_fn,
+            )
+
+        def _done(payload):
+            self.gee.materialize_ee_layer_spec(payload["layer_spec"])
+            cv = payload["cv_report"]
             top_txt = ", ".join([f"{b}({r:.2f})" for b, r in cv.top_bands])
             msg = (
-                f"Predicción {res.target_field} [{res.model_type.upper()}, buffer {res.buffer_m:.0f} m]\n"
-                f"  {cv.cv_scheme}: R²={cv.r2_cv:.3f} | RMSE={cv.rmse_cv:.3f} | MAE={cv.mae_cv:.3f} | R² train={cv.r2_train:.3f}\n"
+                f"Predicción {payload['target_field']} [{payload['model_type'].upper()}, "
+                f"buffer {payload['buffer_m']:.0f} m]\n"
+                f"  {cv.cv_scheme}: R²={cv.r2_cv:.3f} | RMSE={cv.rmse_cv:.3f} | "
+                f"MAE={cv.mae_cv:.3f} | R² train={cv.r2_train:.3f}\n"
                 f"  Top-5 bandas |r|: {top_txt}"
             )
             self._notify("Estaciones ML", msg, "success")
-        except Exception as exc:
-            self._notify("Error Estaciones ML", str(exc), "error")
-        finally:
-            self._set_busy(False)
+
+        self._run_async("Estaciones ML", _work, _done)

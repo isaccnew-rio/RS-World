@@ -455,6 +455,88 @@ class GEEManager:
         except Exception:
             pass
 
+    def prepare_ee_layer_spec(
+        self,
+        ee_image,
+        vis_params: dict,
+        name: str,
+        aoi_rect_4326: Optional[QgsRectangle] = None,
+        opacity: float = 1.0,
+        shown: bool = True,
+        replace_existing: bool = True,
+    ) -> dict:
+        """Obtiene el mapa XYZ y metadatos serializados (seguro para ejecutar en QThread)."""
+        ee = self.ensure_ee_imported()
+        vis_img = ee_image.visualize(**(vis_params or {}))
+        map_id = ee.data.getMapId({"image": vis_img})
+        tile_url = map_id["tile_fetcher"].url_format
+        uri = "type=xyz&url=" + tile_url
+        try:
+            serialized = ee.serializer.toJSON(ee_image)
+        except Exception:
+            serialized = ""
+        return {
+            "uri": uri,
+            "name": name,
+            "vis_params": dict(vis_params or {}),
+            "serialized": serialized,
+            "aoi_rect_4326": (
+                (
+                    float(aoi_rect_4326.xMinimum()),
+                    float(aoi_rect_4326.yMinimum()),
+                    float(aoi_rect_4326.xMaximum()),
+                    float(aoi_rect_4326.yMaximum()),
+                )
+                if (aoi_rect_4326 is not None and not aoi_rect_4326.isEmpty())
+                else None
+            ),
+            "opacity": float(opacity) if opacity is not None else 1.0,
+            "shown": bool(shown),
+            "replace_existing": bool(replace_existing),
+        }
+
+    def materialize_ee_layer_spec(self, spec: dict) -> QgsRasterLayer:
+        """Crea o actualiza la capa QgsRasterLayer en el hilo principal de Qt."""
+        name = spec["name"]
+        uri = spec["uri"]
+        vis_params = spec.get("vis_params") or {}
+        serialized = spec.get("serialized") or ""
+        rect_tuple = spec.get("aoi_rect_4326")
+        opacity = spec.get("opacity", 1.0)
+        shown = spec.get("shown", True)
+        replace_existing = spec.get("replace_existing", True)
+
+        layer = self._find_existing_ee_layer(name) if replace_existing else None
+        if layer is not None and isinstance(layer, QgsRasterLayer):
+            layer.setDataSource(uri, name, "wms")
+        else:
+            layer = QgsRasterLayer(uri, name, "wms")
+            if not layer.isValid():
+                raise RuntimeError(f"No se pudo cargar la capa XYZ desde GEE: {name}")
+            QgsProject.instance().addMapLayer(layer)
+
+        layer.setCustomProperty(EE_LAYER_PROPERTY, True)
+        layer.setCustomProperty(EE_LAYER_TYPE_PROPERTY, "raster")
+        if serialized:
+            layer.setCustomProperty(EE_OBJECT_PROPERTY, serialized)
+        try:
+            layer.setCustomProperty(EE_OBJECT_VIS_PROPERTY, json.dumps(vis_params))
+        except Exception:
+            pass
+
+        if rect_tuple is not None:
+            self._safe_set_layer_extent(layer, QgsRectangle(*rect_tuple))
+
+        if layer.renderer() is not None and opacity is not None:
+            layer.renderer().setOpacity(max(0.0, min(1.0, float(opacity))))
+
+        node = QgsProject.instance().layerTreeRoot().findLayer(layer.id())
+        if node is not None:
+            node.setItemVisibilityChecked(bool(shown))
+
+        layer.triggerRepaint()
+        return layer
+
     def add_ee_image_layer(
         self,
         ee_image,
@@ -466,33 +548,16 @@ class GEEManager:
         replace_existing: bool = True,
     ) -> QgsRasterLayer:
         """Agrega o actualiza una imagen GEE en QGIS (compatible con ee_plugin)."""
-        ee = self.ensure_ee_imported()
-        vis_img = ee_image.visualize(**(vis_params or {}))
-        map_id = ee.data.getMapId({"image": vis_img})
-        tile_url = map_id["tile_fetcher"].url_format
-        uri = "type=xyz&url=" + tile_url
-
-        layer = self._find_existing_ee_layer(name) if replace_existing else None
-        if layer is not None and isinstance(layer, QgsRasterLayer):
-            layer.setDataSource(uri, name, "wms")
-        else:
-            layer = QgsRasterLayer(uri, name, "wms")
-            if not layer.isValid():
-                raise RuntimeError(f"No se pudo cargar la capa XYZ desde GEE: {name}")
-            QgsProject.instance().addMapLayer(layer)
-
-        self._set_ee_metadata(layer, ee_image, vis_params or {})
-        self._safe_set_layer_extent(layer, aoi_rect_4326)
-
-        if layer.renderer() is not None and opacity is not None:
-            layer.renderer().setOpacity(max(0.0, min(1.0, float(opacity))))
-
-        node = QgsProject.instance().layerTreeRoot().findLayer(layer.id())
-        if node is not None:
-            node.setItemVisibilityChecked(bool(shown))
-
-        layer.triggerRepaint()
-        return layer
+        spec = self.prepare_ee_layer_spec(
+            ee_image=ee_image,
+            vis_params=vis_params,
+            name=name,
+            aoi_rect_4326=aoi_rect_4326,
+            opacity=opacity,
+            shown=shown,
+            replace_existing=replace_existing,
+        )
+        return self.materialize_ee_layer_spec(spec)
 
     def _tile_rect_4326(
         self,

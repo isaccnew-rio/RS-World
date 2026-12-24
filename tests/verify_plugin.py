@@ -161,9 +161,9 @@ def run_tests() -> None:
         cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
         assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
-        assert cfg.get("general", "version") == "2.0.1"
+        assert cfg.get("general", "version") == "2.1.0"
         assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
-        print("[OK] metadata.txt y limpieza LST verificados")
+        print("[OK] metadata.txt (v2.1.0) y limpieza LST verificados")
 
         # 1. Importar 'RS World' e instanciar dock con 6 pestañas
         rs_mod = importlib.import_module("RS World")
@@ -188,7 +188,26 @@ def run_tests() -> None:
         assert dock is not None
         assert dock.tabs.count() == 6
         assert dock.cmb_band_r.count() == 64
-        print("[OK] RS World cargado con 6 pestañas de Satellite Embeddings")
+        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.1.0"
+        assert "Pedro Inca" not in dock.lbl_header_author.text()
+        print("[OK] RS World v2.1.0 cargado con 6 pestañas y encabezado Geo-DASST limpio")
+
+        # 1b. Probar GEEWorkerThread en segundo plano
+        worker_mod = importlib.import_module("RS World.core.worker")
+        from qgis.PyQt.QtCore import QEventLoop, QTimer
+
+        loop = QEventLoop()
+        got = {}
+        wt = worker_mod.GEEWorkerThread(lambda log: (log("hola"), {"val": 42})[1])
+        wt.log_message.connect(lambda m: got.setdefault("log", []).append(m))
+        wt.succeeded.connect(lambda res: (got.update(res), loop.quit()))
+        wt.failed.connect(lambda err: (got.update({"err": err}), loop.quit()))
+        QTimer.singleShot(5000, loop.quit)
+        wt.start()
+        loop.exec_()
+        wt.wait(2000)
+        assert got.get("val") == 42 and "hola" in got.get("log", []), f"Worker fallo: {got}"
+        print("[OK] GEEWorkerThread asíncrono verificado")
 
         # 2. AOIManager
         aoi_geo = aoi_mod.AOIManager.from_coordinates(
@@ -299,6 +318,43 @@ def run_tests() -> None:
             rgb_layer = emb_core.load_rgb_preview(aoi_zm, year=2024)
             assert rgb_layer is not None and rgb_layer.isValid(), "load_rgb_preview() con MultiPolygonZM falló"
             print(f"[OK] load_rgb_preview() live con MultiPolygonZM OK ({rgb_layer.name()})")
+
+            # Probar detección de cambios live 2023->2024 sobre polígono diagonal (verificar CERO borde falso)
+            diag_layer = QgsVectorLayer("Polygon?crs=EPSG:4326", "diag_aoi", "memory")
+            diag_feat = QgsFeature()
+            diag_feat.setGeometry(
+                QgsGeometry.fromPolygonXY(
+                    [[
+                        QgsPointXY(-78.68, -1.70),
+                        QgsPointXY(-78.58, -1.72),
+                        QgsPointXY(-78.56, -1.62),
+                        QgsPointXY(-78.66, -1.60),
+                        QgsPointXY(-78.68, -1.70),
+                    ]]
+                )
+            )
+            diag_layer.dataProvider().addFeatures([diag_feat])
+            diag_layer.updateExtents()
+            aoi_diag = aoi_mod.AOIManager.from_vector_layer(diag_layer)
+
+            chg_proc = chg_mod.EmbeddingChangeProcessor(gee_mgr)
+            chg_payload = chg_proc.compute_change_payload(
+                aoi=aoi_diag,
+                year1=2023,
+                year2=2024,
+                metric="cosine_distance",
+                threshold=0.08,
+                auto_threshold_p95=True,
+                show_magnitude_layer=True,
+            )
+            st = chg_payload["stats"]
+            assert st["p50"] is not None and st["p95"] is not None
+            assert 0.5 < chg_payload["changed_pct"] < 15.0, f"Porcentaje inesperado: {chg_payload['changed_pct']}"
+            print(
+                f"[OK] Cambios 2023→2024 live sin borde falso: "
+                f"p50={st['p50']:.3f}, p95={st['p95']:.3f}, p98={st['p98']:.3f}, "
+                f"cambiado={chg_payload['changed_pct']:.2f}%"
+            )
 
             aoi_ee = aoi_zm.to_ee_geometry(ee)
             emb24, _ = core_mod.build_annual_mosaic(ee, 2024, aoi_ee, check_size=False)

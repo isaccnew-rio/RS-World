@@ -2,10 +2,12 @@
 """Núcleo de Google Satellite Embeddings (AlphaEarth Foundations, 10 m, 64-D).
 
 Incluye:
-- Construcción de mosaicos anuales de GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL
-- Módulo 1: Explorador semántico RGB (combinaciones de bandas A00-A63)
-- Módulo 2: Búsqueda de similitud y análogos ambientales (Coseno, Multi-prototipo, Euclidiana)
-- Utilidades de creación de capas de entrenamiento y estaciones de campo
+- Construcción de mosaicos anuales de GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL (sin recortar
+  antes de los reductores para evitar artefactos de borde por máscara fraccional).
+- Módulo 1: Explorador semántico RGB (combinaciones de bandas A00-A63).
+- Módulo 2: Búsqueda de similitud y análogos ambientales (Coseno, Multi-prototipo, Euclidiana).
+- Utilidades de creación de capas de entrenamiento y estaciones de campo.
+- Métodos `compute_*_payload` seguros para ejecutarse en segundo plano (QThread).
 """
 
 import json
@@ -78,6 +80,18 @@ class SimilarityResult:
     output_path: Optional[str] = None
 
 
+def adaptive_summary_scale(aoi: AOIResult) -> int:
+    """Escala adaptativa (m) SOLO para resúmenes estadísticos/áreas; las capas y muestras siguen a 10 m."""
+    area_km2 = aoi.approx_area_km2()
+    if area_km2 < 100.0:
+        return 10
+    if area_km2 < 500.0:
+        return 20
+    if area_km2 < 2500.0:
+        return 30
+    return 60
+
+
 def normalize_vector(raw_values: List[float]) -> List[float]:
     """Normaliza un vector 64-D a norma L2 unitaria."""
     norm = math.sqrt(sum(float(v) * float(v) for v in raw_values))
@@ -90,9 +104,18 @@ def normalize_vector(raw_values: List[float]) -> List[float]:
 
 
 def build_annual_mosaic(
-    ee_module, year: int, aoi_ee, check_size: bool = True
+    ee_module,
+    year: int,
+    aoi_ee,
+    check_size: bool = True,
+    clip_to_aoi: bool = False,
 ) -> Tuple[object, int]:
-    """Filtra GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL por año y AOI, y devuelve (mosaico, n_teselas)."""
+    """Filtra GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL por año y AOI.
+
+    Por defecto NO recorta (`clip_to_aoi=False`) para evitar que `.clip()` introduzca
+    máscaras fraccionales en los bordes que sesgan los reductores ponderados en GEE.
+    El recorte debe aplicarse una sola vez al resultado final.
+    """
     start = f"{int(year)}-01-01"
     end = f"{int(year) + 1}-01-01"
     col = (
@@ -108,22 +131,27 @@ def build_annual_mosaic(
                 f"No hay teselas de {EMBEDDING_COLLECTION} para el año {year} en el AOI. "
                 "Pruebe con un año entre 2017 y 2024."
             )
-    mosaic = col.mosaic().select(EMBEDDING_BANDS).clip(aoi_ee)
+    mosaic = col.mosaic().select(EMBEDDING_BANDS)
+    if clip_to_aoi:
+        mosaic = mosaic.clip(aoi_ee)
     return mosaic, count
+
+
+def hard_aoi_mask(ee_module, aoi_ee):
+    """Máscara binaria estricta (sin antialiasing fraccional en el borde del polígono)."""
+    return ee_module.Image.constant(1).clip(aoi_ee).mask().gte(0.5)
 
 
 def extract_geometries_4326(
     layer: QgsVectorLayer, selected_only: bool = False
 ) -> Tuple[List[dict], str]:
-    """Extrae geometrías GeoJSON en EPSG:4326 (incluye entidades aún sin guardar en edición)."""
+    """Extrae geometrías GeoJSON 2D en EPSG:4326 (incluye entidades aún sin guardar en edición)."""
     if layer is None or not layer.isValid():
         raise ValueError("La capa vectorial seleccionada no es válida.")
 
     gtype = layer.geometryType()
     if gtype not in (QgsWkbTypes.PolygonGeometry, QgsWkbTypes.PointGeometry):
-        raise ValueError(
-            "La capa vectorial debe ser de tipo Polígono o Punto."
-        )
+        raise ValueError("La capa vectorial debe ser de tipo Polígono o Punto.")
 
     crs_src = layer.crs()
     crs_4326 = QgsCoordinateReferenceSystem("EPSG:4326")
@@ -166,7 +194,8 @@ def _resolve_geom_label(geom_type: str) -> str:
     return "Polygon"
 
 
-def _style_training_layer(layer: QgsVectorLayer, color_hex: str) -> None:
+def style_training_layer(layer: QgsVectorLayer, color_hex: str) -> None:
+    """Aplica estilo semitransparente con contorno visible a una capa vectorial."""
     base_color = QColor(color_hex)
     if not base_color.isValid():
         base_color = QColor("#ef4444")
@@ -187,7 +216,13 @@ def _style_training_layer(layer: QgsVectorLayer, color_hex: str) -> None:
             sym_layer.setSize(4.2)
 
 
-def _activate_digitizing(layer: QgsVectorLayer, iface=None, add_to_project: bool = True) -> None:
+# Alias privado por compatibilidad
+_style_training_layer = style_training_layer
+
+
+def _activate_digitizing(
+    layer: QgsVectorLayer, iface=None, add_to_project: bool = True
+) -> None:
     if add_to_project:
         QgsProject.instance().addMapLayer(layer)
     layer.startEditing()
@@ -223,7 +258,7 @@ def create_single_class_sample_layer(
     form_cfg.setSuppress(QgsEditFormConfig.SuppressOn)
     layer.setEditFormConfig(form_cfg)
 
-    _style_training_layer(layer, color_hex)
+    style_training_layer(layer, color_hex)
     _activate_digitizing(layer, iface=iface, add_to_project=add_to_project)
     return layer
 
@@ -244,7 +279,7 @@ def create_multiclass_template_layer(
     form_cfg.setSuppress(QgsEditFormConfig.SuppressOff)
     layer.setEditFormConfig(form_cfg)
 
-    _style_training_layer(layer, "#0284c7")
+    style_training_layer(layer, "#0284c7")
     _activate_digitizing(layer, iface=iface, add_to_project=add_to_project)
     return layer
 
@@ -265,7 +300,7 @@ def create_station_template_layer(
     form_cfg.setSuppress(QgsEditFormConfig.SuppressOff)
     layer.setEditFormConfig(form_cfg)
 
-    _style_training_layer(layer, "#f97316")
+    style_training_layer(layer, "#f97316")
     _activate_digitizing(layer, iface=iface, add_to_project=add_to_project)
     return layer
 
@@ -279,6 +314,49 @@ class EmbeddingCoreProcessor:
         self._cached_similarity = None
         self._cached_sample_count: int = 0
 
+    def compute_rgb_payload(
+        self,
+        aoi: AOIResult,
+        year: int = 2024,
+        band_r: str = "A01",
+        band_g: str = "A16",
+        band_b: str = "A09",
+        vmin: float = -0.30,
+        vmax: float = 0.30,
+        log_fn=None,
+    ) -> dict:
+        """Prepara el spec de capa RGB (seguro para ejecutar en QThread)."""
+        ee = self.gee.ensure_ee_imported()
+        if not self.gee.is_initialized():
+            raise RuntimeError("GEE no está conectado. Pulse 'Conectar GEE' primero.")
+
+        aoi_ee = aoi.to_ee_geometry(ee)
+        if log_fn:
+            log_fn(f"Consultando teselas de Embedding V1 para el año {year}...")
+        emb_img, count = build_annual_mosaic(
+            ee, year, aoi_ee, check_size=True, clip_to_aoi=True
+        )
+
+        vis_params = {
+            "bands": [band_r, band_g, band_b],
+            "min": float(vmin),
+            "max": float(vmax),
+        }
+        name = f"Embedding_{year}_RGB_{band_r}_{band_g}_{band_b}"
+        spec = self.gee.prepare_ee_layer_spec(
+            ee_image=emb_img,
+            vis_params=vis_params,
+            name=name,
+            aoi_rect_4326=aoi.rect_4326,
+            opacity=1.0,
+        )
+        return {
+            "layer_spec": spec,
+            "count": count,
+            "year": int(year),
+            "bands": (band_r, band_g, band_b),
+        }
+
     def load_rgb_preview(
         self,
         aoi: AOIResult,
@@ -291,33 +369,21 @@ class EmbeddingCoreProcessor:
         log_fn=None,
     ) -> QgsRasterLayer:
         """Carga vista previa RGB anual de GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL."""
-        ee = self.gee.ensure_ee_imported()
-        if not self.gee.is_initialized():
-            raise RuntimeError(
-                "GEE no está conectado. Pulse 'Conectar GEE' primero."
-            )
-
-        aoi_ee = aoi.to_ee_geometry(ee)
-        if log_fn:
-            log_fn(f"Consultando teselas de Embedding V1 para el año {year}...")
-        emb_img, count = build_annual_mosaic(ee, year, aoi_ee, check_size=True)
-
-        vis_params = {
-            "bands": [band_r, band_g, band_b],
-            "min": float(vmin),
-            "max": float(vmax),
-        }
-        name = f"Embedding_{year}_RGB_{band_r}_{band_g}_{band_b}"
-        layer = self.gee.add_ee_image_layer(
-            ee_image=emb_img,
-            vis_params=vis_params,
-            name=name,
-            aoi_rect_4326=aoi.rect_4326,
-            opacity=1.0,
+        payload = self.compute_rgb_payload(
+            aoi=aoi,
+            year=year,
+            band_r=band_r,
+            band_g=band_g,
+            band_b=band_b,
+            vmin=vmin,
+            vmax=vmax,
+            log_fn=log_fn,
         )
+        layer = self.gee.materialize_ee_layer_spec(payload["layer_spec"])
         if log_fn:
             log_fn(
-                f"Vista previa cargada ({count} tesela(s)): {band_r}/{band_g}/{band_b} ({year})."
+                f"Vista previa cargada ({payload['count']} tesela(s)): "
+                f"{band_r}/{band_g}/{band_b} ({year})."
             )
         return layer
 
@@ -328,19 +394,19 @@ class EmbeddingCoreProcessor:
         unit_vectors: List[List[float]],
         metric: str = "mean_cosine",
     ):
-        """Construye imagen de similitud coseno o euclidiana normalizada [0,1]."""
+        """Construye imagen de similitud coseno o euclidiana normalizada sin ponderar por máscara."""
         if not unit_vectors:
             raise ValueError("Se requiere al menos un vector prototipo normalizado.")
 
+        unweighted_sum = ee_module.Reducer.sum().unweighted()
         sim_imgs = []
         for uv in unit_vectors:
             ref_img = ee_module.Image.constant(uv).rename(EMBEDDING_BANDS)
             if metric == "euclidean_similarity":
-                # Para vectores unitarios ||u||=||v||=1, distancia euclidiana ∈ [0, 2]
                 dist = (
                     emb_img.subtract(ref_img)
                     .pow(2)
-                    .reduce(ee_module.Reducer.sum())
+                    .reduce(unweighted_sum)
                     .sqrt()
                 )
                 sim = (
@@ -350,10 +416,10 @@ class EmbeddingCoreProcessor:
                     .rename("similarity")
                 )
             else:
-                # Producto punto = similitud coseno en vectores unitarios AlphaEarth
+                # Producto punto sin ponderar = similitud coseno exacta incluso junto a bordes
                 sim = (
                     emb_img.multiply(ref_img)
-                    .reduce(ee_module.Reducer.sum())
+                    .reduce(unweighted_sum)
                     .rename("similarity")
                 )
             sim_imgs.append(sim)
@@ -367,10 +433,12 @@ class EmbeddingCoreProcessor:
         self._cached_similarity = None
         self._cached_sample_count = 0
 
-    def segment_similarity(
+    def compute_similarity_payload(
         self,
         aoi: AOIResult,
-        training_layer: QgsVectorLayer,
+        geojsons: List[dict],
+        kind: str,
+        layer_id: str,
         year: int = 2024,
         class_name: str = "Zonas Urbanas",
         color_hex: str = "#ef4444",
@@ -382,19 +450,14 @@ class EmbeddingCoreProcessor:
         save_geotiff_path: Optional[str] = None,
         use_cache: bool = False,
         log_fn=None,
-    ) -> SimilarityResult:
-        """Segmenta cuerpos de interés / análogos ambientales por similitud y umbral."""
+    ) -> dict:
+        """Ejecuta cálculos en GEE y prepara specs de capas (seguro para QThread)."""
         ee = self.gee.ensure_ee_imported()
         if not self.gee.is_initialized():
             raise RuntimeError("GEE no está conectado. Pulse 'Conectar GEE' primero.")
 
         aoi_ee = aoi.to_ee_geometry(ee)
-        layer_id = training_layer.id() if training_layer is not None else ""
-        feat_count = (
-            len(training_layer.selectedFeatures())
-            if (training_layer is not None and selected_only)
-            else (training_layer.featureCount() if training_layer is not None else 0)
-        )
+        feat_count = len(geojsons)
         cache_key = (
             year,
             layer_id,
@@ -417,11 +480,11 @@ class EmbeddingCoreProcessor:
             similarity = self._cached_similarity
             sample_count = self._cached_sample_count
         else:
-            geojsons, kind = extract_geometries_4326(
-                training_layer, selected_only=selected_only
+            sample_count = feat_count
+            # Sin recorte previo para evitar bordes fraccionales
+            emb_img, _ = build_annual_mosaic(
+                ee, year, aoi_ee, check_size=True, clip_to_aoi=False
             )
-            sample_count = len(geojsons)
-            emb_img, _ = build_annual_mosaic(ee, year, aoi_ee, check_size=True)
             ee_geoms = [ee.Geometry(gj) for gj in geojsons]
 
             if metric == "multi_prototype" and len(ee_geoms) > 1:
@@ -458,6 +521,7 @@ class EmbeddingCoreProcessor:
                         scale=10,
                         maxPixels=1e8,
                         bestEffort=True,
+                        tileScale=4,
                     ).getInfo()
                     or {}
                 )
@@ -471,15 +535,15 @@ class EmbeddingCoreProcessor:
 
             similarity = self.build_similarity_image(
                 ee, emb_img, unit_vectors, metric=metric
-            )
+            ).clip(aoi_ee)
             self._sim_cache_key = cache_key
             self._cached_similarity = similarity
             self._cached_sample_count = sample_count
 
         safe_cls = class_name.strip().replace(" ", "_").replace("/", "_")
-        sim_layer = None
+        sim_spec = None
         if show_similarity_layer:
-            sim_layer = self.gee.add_ee_image_layer(
+            sim_spec = self.gee.prepare_ee_layer_spec(
                 ee_image=similarity,
                 vis_params={
                     "min": 0.30,
@@ -492,8 +556,14 @@ class EmbeddingCoreProcessor:
                 shown=False,
             )
 
-        segmented = similarity.gte(float(threshold)).selfMask().rename("cuerpo_interes")
-        mask_layer = self.gee.add_ee_image_layer(
+        interior = hard_aoi_mask(ee, aoi_ee)
+        segmented = (
+            similarity.gte(float(threshold))
+            .updateMask(interior)
+            .selfMask()
+            .rename("cuerpo_interes")
+        )
+        mask_spec = self.gee.prepare_ee_layer_spec(
             ee_image=segmented,
             vis_params={"min": 0, "max": 1, "palette": [color_hex, color_hex]},
             name=f"Segmentacion_{safe_cls}_{year}",
@@ -502,17 +572,19 @@ class EmbeddingCoreProcessor:
             shown=True,
         )
 
+        sum_scale = adaptive_summary_scale(aoi)
         if log_fn:
-            log_fn("Calculando superficie detectada en GEE...")
+            log_fn(f"Calculando superficie detectada en GEE (resumen {sum_scale} m)...")
         area_info = (
             ee.Image.pixelArea()
             .updateMask(segmented)
             .reduceRegion(
                 reducer=ee.Reducer.sum(),
                 geometry=aoi_ee,
-                scale=10,
+                scale=sum_scale,
                 maxPixels=1e9,
                 bestEffort=True,
+                tileScale=4,
             )
             .getInfo()
             or {}
@@ -521,7 +593,7 @@ class EmbeddingCoreProcessor:
         area_ha = area_m2 / 10000.0
         area_km2 = area_m2 / 1e6
 
-        vector_layer = None
+        vector_info = None
         if vectorize_result:
             if log_fn:
                 log_fn("Vectorizando polígonos en GEE...")
@@ -540,12 +612,11 @@ class EmbeddingCoreProcessor:
                 )
                 with open(out_geojson, "w", encoding="utf-8") as fh:
                     json.dump(geojson, fh)
-                vector_layer = QgsVectorLayer(
-                    out_geojson, f"Poligonos_{safe_cls}_{year}", "ogr"
-                )
-                if vector_layer.isValid():
-                    _style_training_layer(vector_layer, color_hex)
-                    QgsProject.instance().addMapLayer(vector_layer)
+                vector_info = {
+                    "path": out_geojson,
+                    "name": f"Poligonos_{safe_cls}_{year}",
+                    "color_hex": color_hex,
+                }
 
         saved_path = None
         if save_geotiff_path:
@@ -558,15 +629,83 @@ class EmbeddingCoreProcessor:
                 log_fn=log_fn,
             )
 
+        return {
+            "mask_spec": mask_spec,
+            "sim_spec": sim_spec,
+            "vector_info": vector_info,
+            "class_name": class_name,
+            "threshold": float(threshold),
+            "area_ha": area_ha,
+            "area_km2": area_km2,
+            "sample_count": sample_count,
+            "metric": metric,
+            "output_path": saved_path,
+        }
+
+    def materialize_similarity_payload(self, payload: dict) -> SimilarityResult:
+        """Materializa en el hilo principal las capas generadas por `compute_similarity_payload`."""
+        sim_layer = (
+            self.gee.materialize_ee_layer_spec(payload["sim_spec"])
+            if payload.get("sim_spec") is not None
+            else None
+        )
+        mask_layer = self.gee.materialize_ee_layer_spec(payload["mask_spec"])
+        vector_layer = None
+        vinfo = payload.get("vector_info")
+        if vinfo:
+            vector_layer = QgsVectorLayer(vinfo["path"], vinfo["name"], "ogr")
+            if vector_layer.isValid():
+                style_training_layer(vector_layer, vinfo["color_hex"])
+                QgsProject.instance().addMapLayer(vector_layer)
+
         return SimilarityResult(
             mask_layer=mask_layer,
             similarity_layer=sim_layer,
             vector_layer=vector_layer,
-            class_name=class_name,
-            threshold=float(threshold),
-            area_ha=area_ha,
-            area_km2=area_km2,
-            sample_count=sample_count,
-            metric=metric,
-            output_path=saved_path,
+            class_name=payload["class_name"],
+            threshold=payload["threshold"],
+            area_ha=payload["area_ha"],
+            area_km2=payload["area_km2"],
+            sample_count=payload["sample_count"],
+            metric=payload["metric"],
+            output_path=payload.get("output_path"),
         )
+
+    def segment_similarity(
+        self,
+        aoi: AOIResult,
+        training_layer: QgsVectorLayer,
+        year: int = 2024,
+        class_name: str = "Zonas Urbanas",
+        color_hex: str = "#ef4444",
+        threshold: float = 0.82,
+        metric: str = "mean_cosine",
+        selected_only: bool = False,
+        show_similarity_layer: bool = True,
+        vectorize_result: bool = False,
+        save_geotiff_path: Optional[str] = None,
+        use_cache: bool = False,
+        log_fn=None,
+    ) -> SimilarityResult:
+        """Segmenta cuerpos de interés / análogos ambientales por similitud y umbral."""
+        geojsons, kind = extract_geometries_4326(
+            training_layer, selected_only=selected_only
+        )
+        payload = self.compute_similarity_payload(
+            aoi=aoi,
+            geojsons=geojsons,
+            kind=kind,
+            layer_id=training_layer.id(),
+            year=year,
+            class_name=class_name,
+            color_hex=color_hex,
+            threshold=threshold,
+            metric=metric,
+            selected_only=selected_only,
+            show_similarity_layer=show_similarity_layer,
+            vectorize_result=vectorize_result,
+            save_geotiff_path=save_geotiff_path,
+            use_cache=use_cache,
+            log_fn=log_fn,
+        )
+        return self.materialize_similarity_payload(payload)

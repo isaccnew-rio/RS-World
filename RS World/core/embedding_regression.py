@@ -24,7 +24,11 @@ from qgis.core import (
 )
 
 from .aoi_manager import AOIResult, qgs_geom_to_2d_geojson
-from .embedding_core import EMBEDDING_BANDS, build_annual_mosaic
+from .embedding_core import (
+    EMBEDDING_BANDS,
+    adaptive_summary_scale,
+    build_annual_mosaic,
+)
 from .gee_manager import GEEManager
 
 REGRESSION_PALETTE: List[str] = [
@@ -288,7 +292,7 @@ class StationRegressionProcessor:
             )
             pred_img = (
                 emb_img.multiply(w_img)
-                .reduce(ee_module.Reducer.sum())
+                .reduce(ee_module.Reducer.sum().unweighted())
                 .add(float(ridge_intercept))
             )
         else:
@@ -323,28 +327,24 @@ class StationRegressionProcessor:
             )
         return pred_img
 
-    def run_station_prediction(
+    def compute_regression_payload(
         self,
         aoi: AOIResult,
-        station_layer: QgsVectorLayer,
+        records: List[dict],
         target_field: str,
         year: int = 2024,
         buffer_m: float = 100.0,
         model_type: str = "svr",
         smooth_radius_m: float = 0.0,
-        selected_only: bool = False,
         export_csv_path: Optional[str] = None,
         save_geotiff_path: Optional[str] = None,
         log_fn=None,
-    ) -> RegressionResult:
-        """Ejecuta extracción con buffer, validación cruzada y predicción espacial 10 m en GEE."""
+    ) -> dict:
+        """Extrae embeddings por estación, valida con CV y prepara el spec 10 m (seguro para QThread)."""
         ee = self.gee.ensure_ee_imported()
         if not self.gee.is_initialized():
             raise RuntimeError("GEE no está conectado. Pulse 'Conectar GEE' primero.")
 
-        records = self.extract_station_records(
-            station_layer, target_field=target_field, selected_only=selected_only
-        )
         aoi_ee = aoi.to_ee_geometry(ee)
 
         if log_fn:
@@ -352,7 +352,9 @@ class StationRegressionProcessor:
                 f"Extrayendo embeddings 64-D ({year}) para {len(records)} estaciones "
                 f"(buffer {buffer_m:.0f} m)..."
             )
-        emb_img, _ = build_annual_mosaic(ee, year, aoi_ee, check_size=True)
+        emb_img, _ = build_annual_mosaic(
+            ee, year, aoi_ee, check_size=True, clip_to_aoi=False
+        )
 
         ee_feats = []
         for rec in records:
@@ -417,6 +419,7 @@ class StationRegressionProcessor:
         band_out = f"Pred_{target_field}"
         pred_img = pred_img.rename(band_out).clip(aoi_ee)
 
+        sum_scale = adaptive_summary_scale(aoi)
         reducer = (
             ee.Reducer.minMax()
             .combine(ee.Reducer.mean(), sharedInputs=True)
@@ -426,9 +429,10 @@ class StationRegressionProcessor:
             pred_img.reduceRegion(
                 reducer=reducer,
                 geometry=aoi_ee,
-                scale=30,
+                scale=sum_scale,
                 maxPixels=1e8,
                 bestEffort=True,
+                tileScale=4,
             ).getInfo()
             or {}
         )
@@ -456,7 +460,7 @@ class StationRegressionProcessor:
             "max": round(vmax, 3),
             "palette": REGRESSION_PALETTE,
         }
-        layer = self.gee.add_ee_image_layer(
+        layer_spec = self.gee.prepare_ee_layer_spec(
             ee_image=pred_img,
             vis_params=vis_params,
             name=f"Pred_{target_field}_{model_type.upper()}_{year}",
@@ -475,13 +479,55 @@ class StationRegressionProcessor:
                 log_fn=log_fn,
             )
 
+        return {
+            "layer_spec": layer_spec,
+            "model_type": model_type,
+            "target_field": target_field,
+            "buffer_m": float(buffer_m),
+            "cv_report": cv_report,
+            "stats": stats,
+            "csv_path": csv_saved,
+            "output_path": saved_path,
+        }
+
+    def run_station_prediction(
+        self,
+        aoi: AOIResult,
+        station_layer: QgsVectorLayer,
+        target_field: str,
+        year: int = 2024,
+        buffer_m: float = 100.0,
+        model_type: str = "svr",
+        smooth_radius_m: float = 0.0,
+        selected_only: bool = False,
+        export_csv_path: Optional[str] = None,
+        save_geotiff_path: Optional[str] = None,
+        log_fn=None,
+    ) -> RegressionResult:
+        """Ejecuta extracción con buffer, validación cruzada y predicción espacial 10 m en GEE."""
+        records = self.extract_station_records(
+            station_layer, target_field=target_field, selected_only=selected_only
+        )
+        payload = self.compute_regression_payload(
+            aoi=aoi,
+            records=records,
+            target_field=target_field,
+            year=year,
+            buffer_m=buffer_m,
+            model_type=model_type,
+            smooth_radius_m=smooth_radius_m,
+            export_csv_path=export_csv_path,
+            save_geotiff_path=save_geotiff_path,
+            log_fn=log_fn,
+        )
+        layer = self.gee.materialize_ee_layer_spec(payload["layer_spec"])
         return RegressionResult(
             layer=layer,
-            model_type=model_type,
-            target_field=target_field,
-            buffer_m=float(buffer_m),
-            cv_report=cv_report,
-            stats=stats,
-            csv_path=csv_saved,
-            output_path=saved_path,
+            model_type=payload["model_type"],
+            target_field=payload["target_field"],
+            buffer_m=payload["buffer_m"],
+            cv_report=payload["cv_report"],
+            stats=payload["stats"],
+            csv_path=payload.get("csv_path"),
+            output_path=payload.get("output_path"),
         )

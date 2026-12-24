@@ -1,0 +1,35 @@
+# Registro de Cambios y Seguimiento de Errores — RS World
+
+Todos los cambios relevantes, correcciones de errores y mejoras de rendimiento del complemento **RS World (Remote Sensing World)** para QGIS se documentan en este archivo.
+
+---
+
+## Seguimiento de errores conocidos y resueltos
+
+| ID | Versión afectada | Versión corregida | Síntoma reportado | Causa raíz técnica | Solución aplicada |
+|---|---|---|---|---|---|
+| `ERR-001` | `v2.0.0` | `v2.0.1` | *"Error RGB: GEE no está conectado. Pulse 'Conectar GEE' primero"* aun cuando la barra de estado mostraba `Conectado a GEE (pedroinca19)`. | `earthengine-api` `v1.x` (incluida en `ee_plugin/extlibs`) eliminó el atributo interno `ee.data._credentials` en favor de la función pública `ee.data.is_initialized()`. | `GEEManager.is_initialized()` ahora consulta `ee.data.is_initialized()` con compatibilidad retroactiva para `v0.1.x` y `v1.x+`. |
+| `ERR-002` | `v2.0.0` | `v2.0.1` | `EEException: Invalid GeoJSON geometry` al cargar shapefiles o capas de entrenamiento con dimensiones 3D/4D (`PolygonZ`, `MultiPolygonZM`, `PointZ`). | `ee.Geometry()` exige coordenadas estrictamente 2D (`[lon, lat]`). | Se creó `qgs_geom_to_2d_geojson()` para descartar `Z`/`M`, segmentar curvas, reparar geometrías inválidas y truncar tuplas a 2D en todos los módulos. |
+| `ERR-003` | `v2.0.0` – `v2.0.1` | `v2.1.0` | En la pestaña **5. Cambios** (`2023 → 2024`), la capa `Cambio_Detectado_2023_2024` dibujaba únicamente una línea roja delgada en el perímetro del polígono AOI y dejaba el interior vacío. | Doble factor: (1) `.clip(aoi)` se aplicaba *antes* de `ee.Reducer.sum()`, que por defecto pondera por máscara fraccional $m \in (0,1)$ en los bordes diagonales, inflando $1 - m(\mathbf{u}_1\cdot\mathbf{u}_2)$ a `0.30–0.99`; (2) en años consecutivos (`2023→2024`), la deriva coseno real tiene `p50=0.032` y `p98=0.069`, por lo que el umbral `0.25` ocultaba >99.9% del interior. | Mosaicos sin recorte previo (`clip_to_aoi=False`), reducciones con **`ee.Reducer.sum().unweighted()`**, máscara binaria interior estricta (`hard_aoi_mask`), umbral por defecto ajustado (`0.08` coseno / `0.35` euclidiana), percentiles `[2, 50, 95, 98]` y opción **Auto-umbral (Percentil 95)**. |
+| `ERR-004` | `v2.0.0` – `v2.0.1` | `v2.1.0` | La interfaz de QGIS se congelaba 1–2 minutos al ejecutar consultas en GEE antes de aparecer la capa resultante. | Las llamadas de red síncronas (`.getInfo()`, `getMapId()`) corrían en el hilo principal de Qt y `reduceRegion` usaba escala fija `10 m` para resúmenes de área de AOIs grandes (~1,000+ km²). | Motor asíncrono **`GEEWorkerThread (QThread)`** con streaming de logs y botón **Cancelar** + `adaptive_summary_scale()` (`10/20/30/60 m` solo para estadísticas/áreas, preservando **10 m nativos** en capas y muestreo) y `tileScale=4`. |
+
+---
+
+## Historial de versiones
+
+### `v2.1.0` — 2026-12-24
+- **Fix (`ERR-003`):** Eliminado artefacto de borde en **Detección de Cambios**, **Similitud** y **Ridge** usando mosaicos sin recorte previo y sumas no ponderadas (`unweighted()`).
+- **Fix (`ERR-003`):** Umbrales iniciales calibrados en Tab 5 (`0.08` coseno / `0.35` euclidiana), cambio automático al alternar métrica, percentiles `[2, 50, 95, 98]` en log y casilla **Auto-umbral (Percentil 95 del AOI)**.
+- **Perf (`ERR-004`):** Ejecución en segundo plano mediante `QThread` (`RS World/core/worker.py`) con botón **Cancelar** y `prepare_ee_layer_spec()` / `materialize_ee_layer_spec()`.
+- **Perf (`ERR-004`):** Escala adaptativa de resúmenes y `tileScale=4` para reducir drásticamente los tiempos de cálculo en AOIs extensos sin comprometer los mapas de 10 m.
+- **UI:** Encabezado principal simplificado a `Geo-DASST  •  v2.1.0` (el nombre completo del autor permanece en `metadata.txt` y en el Administrador de Complementos de QGIS).
+- **Docs:** Guía de usuario completa en PDF (`docs/Guia_de_Usuario_RS_World.pdf`) y registro formal de errores (`CHANGELOG.md`).
+
+### `v2.0.1` — 2026-12-23
+- **Fix (`ERR-001`):** Compatibilidad con `ee.data.is_initialized()` para `earthengine-api v1.x+`.
+- **Fix (`ERR-002`):** Limpieza automática de coordenadas 3D/4D (`Z`/`M`) en `qgs_geom_to_2d_geojson()`.
+
+### `v2.0.0` — 2026-12-23
+- Reestructuración completa de **RS World** enfocada 100 % en **Google Satellite Embeddings (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL`)**.
+- Integración de 6 módulos: Explorador RGB, Búsqueda de Similitud, Clasificación *Low-Shot*, Clustering Weka, Detección de Cambios y Regresión con Estaciones en Tierra (*Alvarez et al., 2025*).
+- Licencia actualizada a **GNU GPL v3.0 o posterior (`GPL-3.0-or-later`)** y publicación en GitHub.

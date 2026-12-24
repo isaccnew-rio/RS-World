@@ -15,7 +15,11 @@ from qgis.core import (
 )
 
 from .aoi_manager import AOIResult, qgs_geom_to_2d_geojson
-from .embedding_core import EMBEDDING_BANDS, build_annual_mosaic
+from .embedding_core import (
+    EMBEDDING_BANDS,
+    adaptive_summary_scale,
+    build_annual_mosaic,
+)
 from .gee_manager import GEEManager
 
 CATEGORICAL_PALETTE: List[str] = [
@@ -137,16 +141,19 @@ def _extract_labeled_features_4326(
     return items, id_to_label
 
 
-def _compute_grouped_areas(ee_module, classified_img, band_name: str, aoi_ee) -> Dict[int, float]:
+def _compute_grouped_areas(
+    ee_module, classified_img, band_name: str, aoi_ee, scale: int = 10
+) -> Dict[int, float]:
     """Calcula m² por clase/clúster mediante Reducer.sum().group()."""
     area_img = ee_module.Image.pixelArea().addBands(classified_img.rename(band_name))
     info = (
         area_img.reduceRegion(
             reducer=ee_module.Reducer.sum().group(groupField=1, groupName=band_name),
             geometry=aoi_ee,
-            scale=10,
+            scale=int(scale),
             maxPixels=1e9,
             bestEffort=True,
+            tileScale=4,
         ).getInfo()
         or {}
     )
@@ -189,26 +196,22 @@ class EmbeddingMLProcessor:
             return ee_module.Clusterer.wekaLVQ(numClusters=k)
         return ee_module.Clusterer.wekaKMeans(nClusters=k)
 
-    def run_supervised_classification(
+    def compute_classification_payload(
         self,
         aoi: AOIResult,
-        training_layer: QgsVectorLayer,
-        class_field: str,
+        items: List[Tuple[dict, int]],
+        id_to_label: Dict[int, str],
         year: int = 2024,
         classifier_type: str = "rf",
         hyperparam: int = 100,
-        selected_only: bool = False,
         save_geotiff_path: Optional[str] = None,
         log_fn=None,
-    ) -> ClassificationResult:
-        """Ejecuta clasificación multiclase low-shot sobre las 64 bandas del embedding."""
+    ) -> dict:
+        """Entrena y clasifica en GEE devolviendo spec de capa (seguro para QThread)."""
         ee = self.gee.ensure_ee_imported()
         if not self.gee.is_initialized():
             raise RuntimeError("GEE no está conectado. Pulse 'Conectar GEE' primero.")
 
-        items, id_to_label = _extract_labeled_features_4326(
-            training_layer, class_field, selected_only=selected_only
-        )
         n_classes = len(id_to_label)
         aoi_ee = aoi.to_ee_geometry(ee)
 
@@ -216,7 +219,9 @@ class EmbeddingMLProcessor:
             log_fn(
                 f"Cargando Embedding V1 ({year}) y muestreando {len(items)} entidades en {n_classes} clases..."
             )
-        emb_img, _ = build_annual_mosaic(ee, year, aoi_ee, check_size=True)
+        emb_img, _ = build_annual_mosaic(
+            ee, year, aoi_ee, check_size=True, clip_to_aoi=False
+        )
         train_fc = ee.FeatureCollection(
             [ee.Feature(ee.Geometry(gj), {"class_id": cid}) for gj, cid in items]
         )
@@ -248,7 +253,7 @@ class EmbeddingMLProcessor:
             "palette": palette,
         }
         name = f"Clasif_{classifier_type.upper()}_{year}_{n_classes}clases"
-        layer = self.gee.add_ee_image_layer(
+        layer_spec = self.gee.prepare_ee_layer_spec(
             ee_image=classified,
             vis_params=vis_params,
             name=name,
@@ -256,9 +261,12 @@ class EmbeddingMLProcessor:
             opacity=0.82,
         )
 
+        sum_scale = adaptive_summary_scale(aoi)
         if log_fn:
-            log_fn("Calculando superficie por clase en GEE...")
-        area_map = _compute_grouped_areas(ee, classified, "class_id", aoi_ee)
+            log_fn(f"Calculando superficie por clase en GEE (resumen {sum_scale} m)...")
+        area_map = _compute_grouped_areas(
+            ee, classified, "class_id", aoi_ee, scale=sum_scale
+        )
         summary: List[Tuple[int, str, str, float, float]] = []
         for cid in range(n_classes):
             m2 = area_map.get(cid, 0.0)
@@ -277,15 +285,50 @@ class EmbeddingMLProcessor:
                 log_fn=log_fn,
             )
 
+        return {
+            "layer_spec": layer_spec,
+            "classifier_type": classifier_type,
+            "sample_count": sample_count,
+            "class_summary": summary,
+            "output_path": saved_path,
+        }
+
+    def run_supervised_classification(
+        self,
+        aoi: AOIResult,
+        training_layer: QgsVectorLayer,
+        class_field: str,
+        year: int = 2024,
+        classifier_type: str = "rf",
+        hyperparam: int = 100,
+        selected_only: bool = False,
+        save_geotiff_path: Optional[str] = None,
+        log_fn=None,
+    ) -> ClassificationResult:
+        """Ejecuta clasificación multiclase low-shot sobre las 64 bandas del embedding."""
+        items, id_to_label = _extract_labeled_features_4326(
+            training_layer, class_field, selected_only=selected_only
+        )
+        payload = self.compute_classification_payload(
+            aoi=aoi,
+            items=items,
+            id_to_label=id_to_label,
+            year=year,
+            classifier_type=classifier_type,
+            hyperparam=hyperparam,
+            save_geotiff_path=save_geotiff_path,
+            log_fn=log_fn,
+        )
+        layer = self.gee.materialize_ee_layer_spec(payload["layer_spec"])
         return ClassificationResult(
             layer=layer,
-            classifier_type=classifier_type,
-            sample_count=sample_count,
-            class_summary=summary,
-            output_path=saved_path,
+            classifier_type=payload["classifier_type"],
+            sample_count=payload["sample_count"],
+            class_summary=payload["class_summary"],
+            output_path=payload.get("output_path"),
         )
 
-    def run_unsupervised_clustering(
+    def compute_clustering_payload(
         self,
         aoi: AOIResult,
         year: int = 2024,
@@ -294,8 +337,8 @@ class EmbeddingMLProcessor:
         n_samples: int = 2500,
         save_geotiff_path: Optional[str] = None,
         log_fn=None,
-    ) -> ClusteringResult:
-        """Ejecuta clustering no supervisado (tipologías del paisaje) sobre las 64 bandas."""
+    ) -> dict:
+        """Ejecuta clustering no supervisado devolviendo spec de capa (seguro para QThread)."""
         ee = self.gee.ensure_ee_imported()
         if not self.gee.is_initialized():
             raise RuntimeError("GEE no está conectado. Pulse 'Conectar GEE' primero.")
@@ -306,23 +349,30 @@ class EmbeddingMLProcessor:
 
         if log_fn:
             log_fn(
-                f"Muestreando {n_samples} píxeles (escala {sample_scale} m) para {CLUSTERER_LABELS.get(algorithm, algorithm)}..."
+                f"Muestreando {n_samples} píxeles (escala {sample_scale} m) para "
+                f"{CLUSTERER_LABELS.get(algorithm, algorithm)}..."
             )
-        emb_img, _ = build_annual_mosaic(ee, year, aoi_ee, check_size=True)
+        emb_img, _ = build_annual_mosaic(
+            ee, year, aoi_ee, check_size=True, clip_to_aoi=False
+        )
         train_pts = emb_img.sample(
             region=aoi_ee,
             scale=sample_scale,
             numPixels=int(n_samples),
             seed=42,
+            tileScale=4,
         )
 
         clusterer = self.build_clusterer(ee, algorithm, n_clusters=n_clusters)
         trained = clusterer.train(train_pts, EMBEDDING_BANDS)
         clustered = emb_img.cluster(trained).rename("cluster_id").clip(aoi_ee)
 
+        sum_scale = adaptive_summary_scale(aoi)
         if log_fn:
-            log_fn("Calculando áreas por clúster en GEE...")
-        area_map = _compute_grouped_areas(ee, clustered, "cluster_id", aoi_ee)
+            log_fn(f"Calculando áreas por clúster en GEE (resumen {sum_scale} m)...")
+        area_map = _compute_grouped_areas(
+            ee, clustered, "cluster_id", aoi_ee, scale=sum_scale
+        )
         cluster_ids = sorted(area_map.keys())
         n_found = len(cluster_ids) if cluster_ids else int(n_clusters)
         max_id = max(cluster_ids) if cluster_ids else max(1, int(n_clusters) - 1)
@@ -336,7 +386,7 @@ class EmbeddingMLProcessor:
             "palette": palette,
         }
         name = f"Clusters_{algorithm.upper()}_{year}_{n_found}grupos"
-        layer = self.gee.add_ee_image_layer(
+        layer_spec = self.gee.prepare_ee_layer_spec(
             ee_image=clustered,
             vis_params=vis_params,
             name=name,
@@ -362,10 +412,39 @@ class EmbeddingMLProcessor:
                 log_fn=log_fn,
             )
 
+        return {
+            "layer_spec": layer_spec,
+            "algorithm": algorithm,
+            "n_clusters_found": n_found,
+            "cluster_summary": summary,
+            "output_path": saved_path,
+        }
+
+    def run_unsupervised_clustering(
+        self,
+        aoi: AOIResult,
+        year: int = 2024,
+        algorithm: str = "kmeans",
+        n_clusters: int = 6,
+        n_samples: int = 2500,
+        save_geotiff_path: Optional[str] = None,
+        log_fn=None,
+    ) -> ClusteringResult:
+        """Ejecuta clustering no supervisado (tipologías del paisaje) sobre las 64 bandas."""
+        payload = self.compute_clustering_payload(
+            aoi=aoi,
+            year=year,
+            algorithm=algorithm,
+            n_clusters=n_clusters,
+            n_samples=n_samples,
+            save_geotiff_path=save_geotiff_path,
+            log_fn=log_fn,
+        )
+        layer = self.gee.materialize_ee_layer_spec(payload["layer_spec"])
         return ClusteringResult(
             layer=layer,
-            algorithm=algorithm,
-            n_clusters_found=n_found,
-            cluster_summary=summary,
-            output_path=saved_path,
+            algorithm=payload["algorithm"],
+            n_clusters_found=payload["n_clusters_found"],
+            cluster_summary=payload["cluster_summary"],
+            output_path=payload.get("output_path"),
         )
