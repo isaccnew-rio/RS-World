@@ -3,13 +3,13 @@
 ![QGIS](https://img.shields.io/badge/QGIS-3.22%2B-589632?logo=qgis&logoColor=white)
 ![License](https://img.shields.io/badge/Licencia-GPL--3.0--or--later-blue.svg)
 ![Dataset](https://img.shields.io/badge/AlphaEarth_Foundations-64--D_%7C_10m_(CC--BY_4.0)-0284c7)
-![Version](https://img.shields.io/badge/Versión-2.1.0-0f172a)
+![Version](https://img.shields.io/badge/Versión-2.2.0-0f172a)
 ![Author](https://img.shields.io/badge/Autor-Pedro_Inca_%2F_Geo--DASST-1e3a8a)
 
 **Suite GeoAI para QGIS enfocada 100 % en Google Satellite Embeddings (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL` — AlphaEarth Foundations, resolución espacial de 10 m, 64 dimensiones `A00`–`A63`).**
 
 - **Autor:** Pedro Inca / Geo-DASST (`portador001@gmail.com`)
-- **Versión:** `2.1.0`
+- **Versión:** `2.2.0`
 - **Compatibilidad:** QGIS `3.22+` (verificado en **QGIS `3.44.16-Solothurn`**)
 - **Licencia del software:** [GNU GPL v3.0 o posterior (`GPL-3.0-or-later`)](LICENSE) — requerida por compatibilidad con QGIS / PyQGIS.
 - **Licencia de los datos:** `CC-BY 4.0` (Google DeepMind / Google Earth Engine — *AlphaEarth Foundations*).
@@ -21,18 +21,18 @@
 
 ## Descarga e instalación en QGIS
 
-### Opción 1 — Descarga directa de `RS World.zip` (recomendado, 1 clic)
+### Opción 1 — Descarga directa de `rs_world.zip` (recomendado, 1 clic)
 
-1. Descarga el paquete compilado del complemento desde aquí:
-   - **[⬇️ Descargar `RS World.zip`](https://github.com/isaccnew-rio/RS-World/raw/main/RS%20World.zip)**
+1. Descarga el paquete compilado del complemento (compatible con `plugins.qgis.org`):
+   - **[⬇️ Descargar `rs_world.zip`](https://github.com/isaccnew-rio/RS-World/raw/main/rs_world.zip)**
 2. Abre **QGIS** y dirígete a:
    **Complementos → Administrar e instalar complementos → Instalar a partir de ZIP**.
-3. Selecciona el archivo **`RS World.zip`** descargado y pulsa **Instalar complemento**.
+3. Selecciona el archivo **`rs_world.zip`** descargado y pulsa **Instalar complemento**.
 4. Activa **RS World (Remote Sensing World)** en la pestaña **Instalados**.
 5. Abre el panel acoplable desde el icono **RS 64D** en la barra de herramientas o desde el menú **Ráster → RS World**.
 
 > [!IMPORTANT]
-> **No subas el ZIP completo del repositorio de GitHub (`RS-World-main.zip`) directamente a QGIS.** Si descargas el repositorio con el botón *Code → Download ZIP*, primero descomprímelo y selecciona el archivo **`RS World.zip`** que viene en su interior (su carpeta raíz interna es `RS World/` con `metadata.txt`).
+> **No subas el ZIP completo del repositorio de GitHub (`RS-World-main.zip`) directamente a QGIS.** Si descargas el repositorio con el botón *Code → Download ZIP*, primero descomprímelo y selecciona el archivo **`rs_world.zip`** que viene en su interior (su carpeta raíz interna es `rs_world/` con `metadata.txt`, cumpliendo estrictamente con las reglas de `plugins.qgis.org`).
 
 ### Opción 2 — Clonar e instalar automáticamente en Windows
 
@@ -79,9 +79,9 @@ El panel **Área de Estudio (AOI)** permite definir la región de análisis medi
 
 | # | Módulo | Base matemática / algoritmo | Flujo recomendado |
 |---|---|---|---|
-| 1 | **Explorador Semántico RGB** | Composición visual de 3 bandas entre `A00`–`A63` (vectores unitarios 10 m, 2017–2024+). | Carga el AOI con presets (*Contraste General, Componentes Base, Hídrico/Criósfera, Morfología Urbana, Dosel y Biomasa*) y estiramiento `[-0.30, 0.30]` antes de digitalizar muestras. |
+| 1 | **Explorador Semántico RGB & PCA** | Composición visual de 3 bandas (`A00`–`A63`) o **PCA automático (`PC1, PC2, PC3`)** calculado con SVD sobre 64-D (reportando `%` de varianza explicada). | Carga el AOI con presets (*Contraste General, Componentes Base, Hídrico/Criósfera, Morfología Urbana, Dosel y Biomasa*) o pulsa **Cargar composición PCA automática** antes de digitalizar. |
 | 2 | **Búsqueda de Similitud y Análogos** | Producto punto / similitud coseno ($\mathbf{u}\cdot\hat{\mathbf{v}}$), multi-prototipo ($\max_i \mathbf{u}\cdot\hat{\mathbf{v}}_i$, ≤ 25 muestras) o similitud euclidiana normalizada ($1 - \frac{1}{2}\|\mathbf{u}-\hat{\mathbf{v}}\|_2$). | Crea una capa rápida (sin formulario emergente), dibuja polígonos/puntos sobre el RGB (ej. *zonas urbanas, lagos, nieve, páramo*), segmenta y ajusta el umbral (`0.75–0.90` típico) al instante usando caché. Vectorización opcional a polígonos. |
-| 3 | **Clasificación Supervisada *Low-Shot*** | Entrenamiento sobre las 64 bandas en GEE con `smileRandomForest`, `smileKNN`, `smileGradientTreeBoost` o `smileCart`. | Crea la plantilla `Muestras_Multiclase`, etiqueta al menos 2 clases en el campo `clase` (con pocas muestras por clase *sparse labels*) y obtén el mapa temático + áreas en `ha` y `km²` por clase. |
+| 3 | **Clasificación Supervisada *Low-Shot*** | Entrenamiento sobre las 64 bandas en GEE con `smileRandomForest`, `smileKNN`, `smileGradientTreeBoost` o `smileCart` + validación **Holdout 70/30** (**OA %, Kappa, PA %, UA %, F1**). | Crea la plantilla `Muestras_Multiclase`, etiqueta al menos 2 clases en el campo `clase` y obtén precisión validada + mapa temático entrenado con el 100 % de muestras + áreas en `ha`/`km²`. |
 | 4 | **Clustering No Supervisado** | Particionamiento automático del espacio latente 64-D con `wekaKMeans`, `wekaXMeans` (K automático) o `wekaLVQ`. | Selecciona año, algoritmo, `K` (2–20) y n.º de píxeles muestra para descubrir tipologías urbanas, agrícolas, forestales o hidrológicas sin muestras previas. |
 | 5 | **Detección de Cambios Interanual** | Deriva vectorial anual (*Annual Vector Drift*) entre $T_1$ y $T_2$: **Distancia Coseno** ($1 - \mathbf{u}_{T_1}\cdot\mathbf{u}_{T_2} \in [0,2]$) o **Distancia Euclidiana** ($\|\mathbf{u}_{T_2}-\mathbf{u}_{T_1}\|_2$) con sumas no ponderadas (sin artefactos de borde). | Compara por ejemplo `2019` vs `2024` (o `2023` vs `2024` con umbral `~0.06–0.10` o **Auto-umbral P95**), revisa `p50/p95/p98/máx`, reporta área cambiada (`ha`, `km²`, `% AOI`) y vectoriza zonas de cambio. |
 | 6 | **Estaciones en Tierra / Calidad del Aire (ML)** | Emparejamiento espacial estación–embedding con **buffer** (`0–2000 m`), validación cruzada en `scikit-learn` (**LOOCV** si $N \le 25$, **5-Fold CV** si $N > 25$) y predicción a 10 m en GEE con **SVR (RBF)**, **RidgeCV**, **Random Forest** o **Gradient Boosting**. | Basado en *Alvarez, Ulloa Vaca & Echeverria Llumipanta (2025, Quito)*. Carga tus estaciones puntuales (ej. $\text{NO}_2$, $\text{SO}_2$, $\text{PM}_{2.5}$, $\text{CO}$, $\text{O}_3$), define el campo numérico y buffer (ej. `100 m`), revisa $R^2$, RMSE, MAE y Top-5 bandas correlacionadas, exporta CSV opcional y genera el mapa continuo a 10 m. |
@@ -108,18 +108,20 @@ Detalle completo en [`CHANGELOG.md`](CHANGELOG.md).
 
 ```text
 RS-World/
-├── RS World/
+├── rs_world/                        # Carpeta raíz ASCII compatible con plugins.qgis.org
 │   ├── __init__.py                  # Punto de entrada classFactory y bootstrap de ee_plugin
-│   ├── metadata.txt                 # Metadatos oficiales QGIS (v2.1.0, GPL-3.0+, URLs reales)
+│   ├── metadata.txt                 # Metadatos oficiales QGIS (v2.2.0, GPL-3.0+, changelog)
 │   ├── plugin.py                    # Integración con barra de herramientas y menú Ráster
 │   ├── icon.svg / icon.png          # Icono GeoAI 64-D
-│   ├── LICENSE                      # Licencia GNU GPL v3.0+ incluida en el paquete
+│   ├── LICENSE                      # Licencia GNU GPL v3.0+ sin extensión
+│   ├── README.md                    # Documentación compacta incluida en el paquete
 │   ├── core/
 │   │   ├── worker.py                # Ejecución asíncrona en segundo plano (QThread)
+│   │   ├── report_exporter.py       # Exportación de reportes HTML5 autocontenidos
 │   │   ├── gee_manager.py           # Autenticación híbrida GEE, capas XYZ y descarga GeoTIFF
 │   │   ├── aoi_manager.py           # Gestión de AOI (vista, coordenadas + CRS + dibujo, vector 2D)
-│   │   ├── embedding_core.py        # Mosaicos anuales, Explorador RGB y Búsqueda de Similitud
-│   │   ├── embedding_ml.py          # Clasificación supervisada low-shot y Clustering Weka
+│   │   ├── embedding_core.py        # Mosaicos, Explorador RGB, PCA 64-D y Búsqueda de Similitud
+│   │   ├── embedding_ml.py          # Clasificación low-shot (OA/Kappa/F1) y Clustering Weka
 │   │   ├── embedding_change.py      # Detección de cambios interanual sin artefactos de borde
 │   │   └── embedding_regression.py  # Predicción ML con estaciones en tierra + LOOCV/K-Fold
 │   └── ui/
@@ -127,10 +129,10 @@ RS-World/
 ├── docs/
 │   ├── Guia_de_Usuario_RS_World.pdf # Guía de usuario ejecutiva completa en PDF
 │   └── generar_guia_pdf.py          # Generador reproducible del PDF (ReportLab + Matplotlib)
-├── RS World.zip                     # Paquete listo para instalar desde ZIP en QGIS
+├── rs_world.zip                     # Paquete listo para instalar en QGIS y plugins.qgis.org
 ├── instalar_en_qgis.bat             # Instalador automático en un clic para Windows
 ├── tests/
-│   └── verify_plugin.py             # Suite de pruebas automatizadas en QGIS Python
+│   └── verify_plugin.py             # Suite de pruebas y auditoría plugins.qgis.org
 ├── CHANGELOG.md                     # Historial de versiones y seguimiento de errores
 ├── .gitignore
 ├── LICENSE                          # Licencia GNU GPL v3.0+ (raíz del repositorio)
@@ -160,7 +162,7 @@ Para ejecutar la suite de verificación técnica usando el entorno Python nativo
 ## Cómo citar este software
 
 ### APA
-> Inca, P. / Geo-DASST. (2026). *RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS* (Versión 2.0.0) [Software]. GitHub. https://github.com/isaccnew-rio/RS-World
+> Inca, P. / Geo-DASST. (2026). *RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS* (Versión 2.2.0) [Software]. GitHub. https://github.com/isaccnew-rio/RS-World
 
 ### BibTeX
 ```bibtex
@@ -168,7 +170,7 @@ Para ejecutar la suite de verificación técnica usando el entorno Python nativo
   author       = {Inca, Pedro and {Geo-DASST}},
   title        = {{RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS}},
   year         = {2026},
-  version      = {2.0.0},
+  version      = {2.2.0},
   url          = {https://github.com/isaccnew-rio/RS-World},
   license      = {GPL-3.0-or-later}
 }

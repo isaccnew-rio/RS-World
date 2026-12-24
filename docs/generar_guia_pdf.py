@@ -25,7 +25,7 @@ from reportlab.platypus import (
 )
 
 WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-ICON_PATH = os.path.join(WORKSPACE, "RS World", "icon.png")
+ICON_PATH = os.path.join(WORKSPACE, "rs_world", "icon.png")
 OUT_PDF = os.path.join(os.path.dirname(__file__), "Guia_de_Usuario_RS_World.pdf")
 
 NAVY = colors.HexColor("#0F172A")
@@ -310,7 +310,7 @@ def _draw_page_chrome(canvas, doc):
     canvas.drawString(1.8 * cm, h - 0.78 * cm, "RS World (Remote Sensing World)  •  Guía de Usuario")
     canvas.setFillColor(colors.HexColor("#7DD3FC"))
     canvas.setFont("Helvetica", 7.8)
-    canvas.drawRightString(w - 1.8 * cm, h - 0.78 * cm, "Geo-DASST  |  v2.1.0")
+    canvas.drawRightString(w - 1.8 * cm, h - 0.78 * cm, "Geo-DASST  |  v2.2.0")
     # Pie de página
     canvas.setStrokeColor(BORDER)
     canvas.setLineWidth(0.5)
@@ -335,7 +335,7 @@ def build_pdf():
             rightMargin=1.9 * cm,
             topMargin=1.95 * cm,
             bottomMargin=1.85 * cm,
-            title="Guía de Usuario — RS World (Remote Sensing World) v2.1.0",
+            title="Guía de Usuario — RS World (Remote Sensing World) v2.2.0",
             author="Pedro Inca / Geo-DASST",
         )
         story = []
@@ -367,7 +367,7 @@ def build_pdf():
         story.append(Spacer(1, 6.2 * cm))
         meta_tbl = Table(
             [
-                [Paragraph("<font color='#7DD3FC'><b>Versión del plugin</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>v2.1.0 (QGIS 3.22+ / probado en 3.44.16)</font>", styles["cell"])],
+                [Paragraph("<font color='#7DD3FC'><b>Versión del plugin</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>v2.2.0 (QGIS 3.22+ / probado en 3.44.16)</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Organización</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>Geo-DASST</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Autor</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>Pedro Inca / Geo-DASST (portador001@gmail.com)</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Repositorio oficial</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>https://github.com/isaccnew-rio/RS-World</font>", styles["cell"])],
@@ -453,7 +453,7 @@ def build_pdf():
         story.append(Paragraph("2. Instalación, Conexión GEE y Ejecución Asíncrona", styles["h1"]))
         story.append(
             Paragraph(
-                "Descarga <b>RS World.zip</b> desde <i>https://github.com/isaccnew-rio/RS-World</i> e instálalo en QGIS "
+                "Descarga <b>rs_world.zip</b> desde <i>https://github.com/isaccnew-rio/RS-World</i> e instálalo en QGIS "
                 "mediante <b>Complementos &gt; Administrar e instalar complementos &gt; Instalar a partir de ZIP</b>. "
                 "En Windows también puedes ejecutar <i>instalar_en_qgis.bat</i>.",
                 styles["body"],
@@ -533,6 +533,7 @@ def build_pdf():
                     ["Morfología Urbana", "A05, A18, A32", "Contrasta tejido urbano denso, vías e industria frente a suelo rural."],
                     ["Dosel y Biomasa", "A08, A21, A44", "Diferencia bosques, cultivos, pastizales y páramo."],
                     ["Estiramiento Min / Max", "-0.30 a +0.30 (defecto)", "Ajusta el contraste visual sin modificar los datos subyacentes."],
+                    ["PCA automático (PC1-PC3)", "SVD sobre 1,500 muestras", "Nuevo en v2.2.0: proyecta los 3 componentes principales y reporta % de varianza explicada para maximizar el contraste sin elegir bandas manualmente."],
                 ],
                 [4.2 * cm, 3.6 * cm, 9.2 * cm],
                 styles,
@@ -596,6 +597,7 @@ def build_pdf():
                     ["k-NN (smileKNN — Low-Shot)", "Vecinos k (def. 5)", "Excelente con muy pocas muestras (3–10 por clase) gracias a la geometría unitaria de AlphaEarth."],
                     ["Gradient Boosting (smileGTB)", "N.º árboles (def. 100)", "Capta fronteras complejas entre coberturas similares (ej. cultivos vs. pastos)."],
                     ["Árbol de Decisión (smileCart)", "Automático", "Modelo muy rápido e interpretable; útil para pruebas iniciales."],
+                    ["Validar precisión (70/30)", "Activo por defecto", "Nuevo en v2.2.0: divide muestras 70% train / 30% val y reporta OA (%), Kappa, PA (%), UA (%) y F1-Score por clase antes de entrenar el mapa final con el 100%."],
                 ],
                 [5.0 * cm, 3.2 * cm, 8.8 * cm],
                 styles,
@@ -753,6 +755,7 @@ def build_pdf():
                     ["ERR-002", "v2.0.0", "v2.0.1", "Error Invalid GeoJSON geometry en shapefiles 3D/4D (PolygonZ/ZM, PointZ). Solución: saneamiento automático 2D mediante qgs_geom_to_2d_geojson()."],
                     ["ERR-003", "v2.0.0–2.0.1", "v2.1.0", "Capa Cambio_Detectado_2023_2024 dibujaba solo el borde rojo del polígono AOI. Causa: .clip() previo a Reducer.sum() ponderado + umbral 0.25 alto para 1 año. Solución: mosaicos sin recorte previo, sum().unweighted(), máscara binaria interior, umbral 0.08/0.35 y Auto-umbral P95."],
                     ["ERR-004", "v2.0.0–2.0.1", "v2.1.0", "Congelamiento de QGIS (1–2 min) durante consultas a GEE. Solución: ejecución asíncrona en segundo plano (QThread) con botón Cancelar + escala adaptativa de resúmenes y tileScale=4."],
+                    ["ENH-001", "v2.2.0", "v2.2.0", "Mejoras científicas y cumplimiento plugins.qgis.org: carpeta raíz rs_world (ASCII), PCA automático PC1-PC3, validación Holdout 70/30 (OA/Kappa/F1) y exportación de reporte HTML5 autocontenido."],
                 ],
                 [1.8 * cm, 2.2 * cm, 2.0 * cm, 11.0 * cm],
                 styles,

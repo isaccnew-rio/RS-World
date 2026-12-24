@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 WORKSPACE = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-PLUGIN_DIR = os.path.join(WORKSPACE, "RS World")
+PLUGIN_DIR = os.path.join(WORKSPACE, "rs_world")
 if WORKSPACE not in sys.path:
     sys.path.insert(0, WORKSPACE)
 
@@ -161,18 +161,23 @@ def run_tests() -> None:
         cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
         assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
-        assert cfg.get("general", "version") == "2.1.0"
+        assert cfg.get("general", "version") == "2.2.0"
+        assert cfg.get("general", "changelog").strip(), "metadata.txt debe incluir changelog="
+        assert "Google Earth Engine" in cfg.get("general", "about")
         assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
-        print("[OK] metadata.txt (v2.1.0) y limpieza LST verificados")
+        assert os.path.isfile(os.path.join(PLUGIN_DIR, "LICENSE"))
+        assert os.path.isfile(os.path.join(PLUGIN_DIR, "README.md"))
+        print("[OK] metadata.txt (v2.2.0, changelog, externo) y archivos plugins.qgis.org verificados")
 
-        # 1. Importar 'RS World' e instanciar dock con 6 pestañas
-        rs_mod = importlib.import_module("RS World")
-        gee_mod = importlib.import_module("RS World.core.gee_manager")
-        aoi_mod = importlib.import_module("RS World.core.aoi_manager")
-        core_mod = importlib.import_module("RS World.core.embedding_core")
-        ml_mod = importlib.import_module("RS World.core.embedding_ml")
-        chg_mod = importlib.import_module("RS World.core.embedding_change")
-        reg_mod = importlib.import_module("RS World.core.embedding_regression")
+        # 1. Importar 'rs_world' e instanciar dock con 6 pestañas
+        rs_mod = importlib.import_module("rs_world")
+        gee_mod = importlib.import_module("rs_world.core.gee_manager")
+        aoi_mod = importlib.import_module("rs_world.core.aoi_manager")
+        core_mod = importlib.import_module("rs_world.core.embedding_core")
+        ml_mod = importlib.import_module("rs_world.core.embedding_ml")
+        chg_mod = importlib.import_module("rs_world.core.embedding_change")
+        reg_mod = importlib.import_module("rs_world.core.embedding_regression")
+        rep_mod = importlib.import_module("rs_world.core.report_exporter")
 
         assert gee_mod.bootstrap_ee_path()
         gee_mgr = gee_mod.GEEManager()
@@ -188,12 +193,12 @@ def run_tests() -> None:
         assert dock is not None
         assert dock.tabs.count() == 6
         assert dock.cmb_band_r.count() == 64
-        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.1.0"
+        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.2.0"
         assert "Pedro Inca" not in dock.lbl_header_author.text()
-        print("[OK] RS World v2.1.0 cargado con 6 pestañas y encabezado Geo-DASST limpio")
+        print("[OK] RS World v2.2.0 cargado con 6 pestañas y encabezado Geo-DASST limpio")
 
         # 1b. Probar GEEWorkerThread en segundo plano
-        worker_mod = importlib.import_module("RS World.core.worker")
+        worker_mod = importlib.import_module("rs_world.core.worker")
         from qgis.PyQt.QtCore import QEventLoop, QTimer
 
         loop = QEventLoop()
@@ -297,6 +302,20 @@ def run_tests() -> None:
             f"RMSE={rep_ridge.rmse_cv:.3f}; SVR R²_cv={rep_svr.r2_cv:.3f})"
         )
 
+        # 4b. Probar métricas de matriz de confusión (OA, Kappa, PA, UA, F1) y exportación HTML
+        sample_mat = [[18, 2, 0], [1, 17, 2], [0, 1, 19]]
+        acc = ml_mod.compute_accuracy_metrics_from_matrix(
+            sample_mat, {0: "Urbano", 1: "Agua", 2: "Bosque"}
+        )
+        assert abs(acc["oa_pct"] - 90.0) < 0.01, acc
+        assert 0.80 < acc["kappa"] < 0.90, acc
+        assert len(acc["per_class"]) == 3
+        with tempfile.TemporaryDirectory() as tmpdir_html:
+            hp = os.path.join(tmpdir_html, "report.html")
+            rep_mod.export_session_html_report(hp, ["[OK] OA=90.0% | Kappa=0.850"], "pedroinca19", "Riobamba", "2.2.0")
+            assert os.path.isfile(hp) and "OA=90.0%" in open(hp, encoding="utf-8").read()
+        print(f"[OK] Precisión OA={acc['oa_pct']:.1f}%, Kappa={acc['kappa']:.3f} y reporte HTML5 verificados")
+
         # 5. Serialización real en GEE para todos los módulos
         ok_gee, msg_gee = gee_mgr.try_silent_init()
         if ok_gee:
@@ -318,6 +337,14 @@ def run_tests() -> None:
             rgb_layer = emb_core.load_rgb_preview(aoi_zm, year=2024)
             assert rgb_layer is not None and rgb_layer.isValid(), "load_rgb_preview() con MultiPolygonZM falló"
             print(f"[OK] load_rgb_preview() live con MultiPolygonZM OK ({rgb_layer.name()})")
+
+            # Probar PCA 64-D híbrido live
+            pca_payload = emb_core.compute_pca_payload(aoi_zm, year=2024, n_samples=1000)
+            assert pca_payload["total_var_pct"] > 30.0
+            print(
+                f"[OK] PCA 64-D live OK: PC1-PC3={pca_payload['var_pct']} "
+                f"(Total={pca_payload['total_var_pct']:.1f}%)"
+            )
 
             # Probar detección de cambios live 2023->2024 sobre polígono diagonal (verificar CERO borde falso)
             diag_layer = QgsVectorLayer("Polygon?crs=EPSG:4326", "diag_aoi", "memory")

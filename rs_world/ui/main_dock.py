@@ -81,6 +81,7 @@ from ..core.embedding_regression import (
     StationRegressionProcessor,
 )
 from ..core.gee_manager import GEEManager
+from ..core.report_exporter import export_session_html_report
 from ..core.worker import GEEWorkerThread
 
 
@@ -179,7 +180,7 @@ class RSWorldDock(QDockWidget):
         sub.setStyleSheet("color: #38bdf8; font-size: 8.5pt;")
         sub.setWordWrap(True)
 
-        self.lbl_header_author = QLabel("Geo-DASST  •  v2.1.0")
+        self.lbl_header_author = QLabel("Geo-DASST  •  v2.2.0")
         self.lbl_header_author.setStyleSheet("color: #94a3b8; font-size: 7.9pt;")
 
         layout.addWidget(title)
@@ -369,6 +370,17 @@ class RSWorldDock(QDockWidget):
             "QPushButton:hover { background-color: #0369a1; }"
         )
         form.addRow(self.btn_load_rgb)
+
+        self.btn_load_pca = QPushButton("Cargar composición PCA automática (PC1–PC3)")
+        self.btn_load_pca.setToolTip(
+            "Calcula PCA (SVD sobre 64 bandas) y proyecta los 3 componentes principales "
+            "para maximizar el contraste visual e inspeccionar coberturas sin elegir bandas."
+        )
+        self.btn_load_pca.setStyleSheet(
+            "QPushButton { background-color: #1e3a8a; color: white; font-weight: bold; padding: 5px; border-radius: 4px; }"
+            "QPushButton:hover { background-color: #1d4ed8; }"
+        )
+        form.addRow(self.btn_load_pca)
         return w
 
     # ---------------- TAB 2: Similitud y Análogos ----------------
@@ -495,6 +507,10 @@ class RSWorldDock(QDockWidget):
         self.spin_clf_param.setValue(100)
         self.lbl_clf_param = QLabel("N.º árboles:")
         form.addRow(self.lbl_clf_param, self.spin_clf_param)
+
+        self.chk_clf_validate = QCheckBox("Validar precisión (70/30 — OA, Kappa, F1)")
+        self.chk_clf_validate.setChecked(True)
+        form.addRow(self.chk_clf_validate)
 
         self.btn_run_clf = QPushButton("Ejecutar clasificación multiclase")
         self.btn_run_clf.setStyleSheet(
@@ -683,6 +699,18 @@ class RSWorldDock(QDockWidget):
         box = QGroupBox("Estado, Métricas y Resultados")
         layout = QVBoxLayout(box)
         layout.setContentsMargins(6, 6, 6, 6)
+        layout.setSpacing(4)
+
+        tools_row = QHBoxLayout()
+        tools_row.addStretch(1)
+        self.btn_export_html = QPushButton("Exportar reporte HTML")
+        self.btn_export_html.setStyleSheet("font-size: 8pt; padding: 2px 8px;")
+        self.btn_clear_log = QPushButton("Limpiar")
+        self.btn_clear_log.setStyleSheet("font-size: 8pt; padding: 2px 8px;")
+        tools_row.addWidget(self.btn_export_html)
+        tools_row.addWidget(self.btn_clear_log)
+        layout.addLayout(tools_row)
+
         self.txt_log = QTextEdit()
         self.txt_log.setReadOnly(True)
         self.txt_log.setMinimumHeight(105)
@@ -711,6 +739,7 @@ class RSWorldDock(QDockWidget):
     def _action_buttons(self):
         return (
             self.btn_load_rgb,
+            self.btn_load_pca,
             self.btn_run_sim,
             self.btn_rethreshold_sim,
             self.btn_run_clf,
@@ -739,6 +768,9 @@ class RSWorldDock(QDockWidget):
         # Tab 1
         self.cmb_rgb_preset.currentTextChanged.connect(self._on_rgb_preset_changed)
         self.btn_load_rgb.clicked.connect(self._on_load_rgb)
+        self.btn_load_pca.clicked.connect(self._on_load_pca)
+        self.btn_export_html.clicked.connect(self._on_export_html)
+        self.btn_clear_log.clicked.connect(self.txt_log.clear)
 
         # Tab 2
         self.cmb_class_preset.currentTextChanged.connect(self._on_class_preset_changed)
@@ -1043,6 +1075,61 @@ class RSWorldDock(QDockWidget):
 
         self._run_async("RGB", _work, _done)
 
+    def _on_load_pca(self) -> None:
+        try:
+            self._ensure_gee()
+            aoi = self.get_current_aoi()
+            year = self.spin_rgb_year.value()
+        except Exception as exc:
+            self._notify("Error PCA", str(exc), "error")
+            return
+
+        def _work(log_fn):
+            return self.core_proc.compute_pca_payload(
+                aoi=aoi, year=year, n_samples=1500, log_fn=log_fn
+            )
+
+        def _done(payload):
+            self.gee.materialize_ee_layer_spec(payload["layer_spec"])
+            vp = payload["var_pct"]
+            msg = (
+                f"Composición PCA ({year}, {payload['n_samples']} muestras): "
+                f"PC1={vp[0]:.1f}%, PC2={vp[1]:.1f}%, PC3={vp[2]:.1f}% "
+                f"(Total={payload['total_var_pct']:.1f}%)"
+            )
+            self._notify("PCA 64-D", msg, "success")
+
+        self._run_async("PCA", _work, _done)
+
+    def _on_export_html(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar reporte HTML de sesión",
+            "Reporte_RS_World.html",
+            "HTML (*.html)",
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".html"):
+            path += ".html"
+        try:
+            aoi_label = ""
+            try:
+                aoi_label = self.get_current_aoi().label
+            except Exception:
+                aoi_label = "No definido"
+            lines = self.txt_log.toPlainText().splitlines()
+            export_session_html_report(
+                out_path=path,
+                log_lines=lines,
+                project_id=self.edit_project_id.text().strip(),
+                aoi_label=aoi_label,
+                version="2.2.0",
+            )
+            self._notify("Reporte HTML", f"Reporte guardado en: {path}", "success")
+        except Exception as exc:
+            self._notify("Error Reporte", str(exc), "error")
+
     def _on_class_preset_changed(self, preset_name: str) -> None:
         if preset_name in CLASS_PRESETS:
             self.btn_class_color.setColor(QColor(CLASS_PRESETS[preset_name]))
@@ -1153,6 +1240,7 @@ class RSWorldDock(QDockWidget):
             year = self.spin_clf_year.value()
             algo = self.cmb_clf_algo.currentData()
             hp = self.spin_clf_param.value()
+            do_val = self.chk_clf_validate.isChecked()
         except Exception as exc:
             self._notify("Error Clasificación", str(exc), "error")
             return
@@ -1160,7 +1248,8 @@ class RSWorldDock(QDockWidget):
         def _work(log_fn):
             return self.ml_proc.compute_classification_payload(
                 aoi=aoi, items=items, id_to_label=id_to_label,
-                year=year, classifier_type=algo, hyperparam=hp, log_fn=log_fn,
+                year=year, classifier_type=algo, hyperparam=hp,
+                validate_accuracy=do_val, log_fn=log_fn,
             )
 
         def _done(payload):
@@ -1168,8 +1257,18 @@ class RSWorldDock(QDockWidget):
             lines = [
                 f"Clasificación {payload['classifier_type'].upper()} ({payload['sample_count']} píxeles):"
             ]
+            acc = payload.get("accuracy")
+            if acc:
+                lines.append(
+                    f"  Validación [{acc['mode']}]: OA={acc['oa_pct']:.1f}% | Kappa={acc['kappa']:.3f}"
+                )
+                for cid, lbl, pa, ua, f1 in acc["per_class"]:
+                    lines.append(
+                        f"    [{cid}] {lbl}: PA={pa:.1f}% | UA={ua:.1f}% | F1={f1:.3f}"
+                    )
+            lines.append("  Superficies por clase:")
             for cid, lbl, hex_c, ha, km2 in payload["class_summary"]:
-                lines.append(f"  [{cid}] {lbl} ({hex_c}): {ha:,.1f} ha ({km2:,.2f} km²)")
+                lines.append(f"    [{cid}] {lbl} ({hex_c}): {ha:,.1f} ha ({km2:,.2f} km²)")
             self._notify("Clasificación", "\n".join(lines), "success")
 
         self._run_async("Clasificación", _work, _done)

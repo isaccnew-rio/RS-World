@@ -2,8 +2,10 @@
 chcp 65001 >nul
 setlocal
 
-set "SRC=%~dp0RS World"
-set "DST=%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\RS World"
+set "SRC=%~dp0rs_world"
+set "PLUGINS=%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins"
+set "DST=%PLUGINS%\rs_world"
+set "LEGACY=%PLUGINS%\RS World"
 
 if not exist "%SRC%" (
     echo [ERROR] No se encontro la carpeta del plugin: "%SRC%"
@@ -11,7 +13,11 @@ if not exist "%SRC%" (
     exit /b 1
 )
 
-echo Instalando plugin "RS World (Remote Sensing World)" en QGIS...
+echo Instalando plugin "RS World (Remote Sensing World)" (rs_world) en QGIS...
+if exist "%LEGACY%" (
+    echo Eliminando carpeta antigua "RS World" para evitar duplicados...
+    rmdir /s /q "%LEGACY%"
+)
 if exist "%DST%" (
     rmdir /s /q "%DST%"
 )

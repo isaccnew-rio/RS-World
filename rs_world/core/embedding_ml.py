@@ -141,6 +141,43 @@ def _extract_labeled_features_4326(
     return items, id_to_label
 
 
+def compute_accuracy_metrics_from_matrix(
+    matrix: List[List[float]],
+    id_to_label: Dict[int, str],
+) -> dict:
+    """Calcula OA (%), Kappa y métricas PA / UA / F1 por clase desde una matriz de confusión."""
+    n_classes = len(id_to_label)
+    total = float(sum(sum(row) for row in matrix))
+    if total <= 0.0:
+        return {"oa_pct": 0.0, "kappa": 0.0, "per_class": []}
+
+    diag = 0.0
+    expected = 0.0
+    per_class = []
+    for cid in range(n_classes):
+        if cid >= len(matrix):
+            per_class.append((cid, id_to_label[cid], 0.0, 0.0, 0.0))
+            continue
+        tp = float(matrix[cid][cid]) if cid < len(matrix[cid]) else 0.0
+        row_sum = float(sum(matrix[cid]))
+        col_sum = float(sum(r[cid] for r in matrix if cid < len(r)))
+        diag += tp
+        expected += (row_sum * col_sum) / total
+        pa = (tp / row_sum) * 100.0 if row_sum > 0 else 0.0
+        ua = (tp / col_sum) * 100.0 if col_sum > 0 else 0.0
+        f1 = (2.0 * pa * ua / (pa + ua)) / 100.0 if (pa + ua) > 0 else 0.0
+        per_class.append((cid, id_to_label[cid], pa, ua, f1))
+
+    oa = diag / total
+    denom = total - expected
+    kappa = (diag - expected) / denom if denom > 1e-12 else 0.0
+    return {
+        "oa_pct": oa * 100.0,
+        "kappa": kappa,
+        "per_class": per_class,
+    }
+
+
 def _compute_grouped_areas(
     ee_module, classified_img, band_name: str, aoi_ee, scale: int = 10
 ) -> Dict[int, float]:
@@ -204,10 +241,11 @@ class EmbeddingMLProcessor:
         year: int = 2024,
         classifier_type: str = "rf",
         hyperparam: int = 100,
+        validate_accuracy: bool = True,
         save_geotiff_path: Optional[str] = None,
         log_fn=None,
     ) -> dict:
-        """Entrena y clasifica en GEE devolviendo spec de capa (seguro para QThread)."""
+        """Entrena, valida (70/30 holdout opcional) y clasifica en GEE (seguro para QThread)."""
         ee = self.gee.ensure_ee_imported()
         if not self.gee.is_initialized():
             raise RuntimeError("GEE no está conectado. Pulse 'Conectar GEE' primero.")
@@ -238,9 +276,40 @@ class EmbeddingMLProcessor:
                 f"No hay suficientes píxeles de entrenamiento válidos ({sample_count} encontrados)."
             )
 
+        accuracy_info = None
+        if validate_accuracy:
+            try:
+                if log_fn:
+                    log_fn("Evaluando precisión (split Holdout 70/30: OA, Kappa, PA, UA, F1)...")
+                with_rand = samples.randomColumn("rand", 42)
+                train_split = with_rand.filter(ee.Filter.lt("rand", 0.7))
+                val_split = with_rand.filter(ee.Filter.gte("rand", 0.7))
+                n_tr = int(train_split.size().getInfo())
+                n_va = int(val_split.size().getInfo())
+                if n_tr >= n_classes and n_va >= n_classes:
+                    clf_val = self.build_classifier(ee, classifier_type, hyperparam=hyperparam)
+                    trained_val = clf_val.train(train_split, "class_id", EMBEDDING_BANDS)
+                    err_mat = val_split.classify(trained_val).errorMatrix(
+                        "class_id", "classification"
+                    )
+                    mat = err_mat.array().getInfo() or []
+                    metrics = compute_accuracy_metrics_from_matrix(mat, id_to_label)
+                    metrics["mode"] = f"Holdout 70/30 ({n_tr} train / {n_va} val)"
+                    accuracy_info = metrics
+                else:
+                    clf_tmp = self.build_classifier(ee, classifier_type, hyperparam=hyperparam)
+                    trained_tmp = clf_tmp.train(samples, "class_id", EMBEDDING_BANDS)
+                    mat = trained_tmp.confusionMatrix().array().getInfo() or []
+                    metrics = compute_accuracy_metrics_from_matrix(mat, id_to_label)
+                    metrics["mode"] = f"Resustitución ({sample_count} muestras)"
+                    accuracy_info = metrics
+            except Exception as exc:
+                if log_fn:
+                    log_fn(f"Aviso: no se pudo completar validación de precisión ({exc}).")
+
         if log_fn:
             log_fn(
-                f"Entrenando {CLASSIFIER_LABELS.get(classifier_type, classifier_type)} con {sample_count} píxeles..."
+                f"Entrenando modelo final {CLASSIFIER_LABELS.get(classifier_type, classifier_type)} con {sample_count} píxeles..."
             )
         clf = self.build_classifier(ee, classifier_type, hyperparam=hyperparam)
         trained = clf.train(samples, "class_id", EMBEDDING_BANDS)
@@ -290,6 +359,7 @@ class EmbeddingMLProcessor:
             "classifier_type": classifier_type,
             "sample_count": sample_count,
             "class_summary": summary,
+            "accuracy": accuracy_info,
             "output_path": saved_path,
         }
 

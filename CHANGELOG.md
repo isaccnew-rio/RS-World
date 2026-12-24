@@ -17,6 +17,12 @@ Todos los cambios relevantes, correcciones de errores y mejoras de rendimiento d
 
 ## Historial de versiones
 
+### `v2.2.0` — 2026-12-24
+- **Compliance (`plugins.qgis.org`):** Carpeta raíz renombrada de `RS World` a **`rs_world`** (ASCII sin espacios) y paquete **`rs_world.zip`**; `metadata.txt` incluye campo `changelog=`, declaración explícita de conexión a Google Earth Engine y dependencias Python puras; `LICENSE` (sin extensión) y `README.md` incluidos dentro de `rs_world/`.
+- **Feat (Tab 1 — PCA automático):** Nuevo botón **"Cargar composición PCA automática (PC1–PC3)"** (SVD híbrido NumPy + proyección no ponderada en GEE) reportando `%` de varianza explicada por cada componente principal.
+- **Feat (Tab 3 — Validación de precisión):** Evaluación opcional **Holdout 70/30** (activa por defecto) en clasificación supervisada reportando **Overall Accuracy (OA %)**, **Kappa ($\kappa$)**, **Producer's Accuracy (PA %)**, **User's Accuracy (UA %)** y **F1-Score por clase** antes de entrenar el mapa final con el 100% de muestras.
+- **Feat (Reportes HTML):** Botones **"Exportar reporte HTML"** y **"Limpiar"** en el panel de resultados para guardar un reporte HTML5 autocontenido de toda la sesión.
+
 ### `v2.1.0` — 2026-12-24
 - **Fix (`ERR-003`):** Eliminado artefacto de borde en **Detección de Cambios**, **Similitud** y **Ridge** usando mosaicos sin recorte previo y sumas no ponderadas (`unweighted()`).
 - **Fix (`ERR-003`):** Umbrales iniciales calibrados en Tab 5 (`0.08` coseno / `0.35` euclidiana), cambio automático al alternar métrica, percentiles `[2, 50, 95, 98]` en log y casilla **Auto-umbral (Percentil 95 del AOI)**.

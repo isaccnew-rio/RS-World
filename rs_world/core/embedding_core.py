@@ -17,6 +17,7 @@ import tempfile
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+import numpy as np
 from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
@@ -386,6 +387,103 @@ class EmbeddingCoreProcessor:
                 f"{band_r}/{band_g}/{band_b} ({year})."
             )
         return layer
+
+    def compute_pca_payload(
+        self,
+        aoi: AOIResult,
+        year: int = 2024,
+        n_samples: int = 1500,
+        log_fn=None,
+    ) -> dict:
+        """Calcula una composición PCA automática (PC1, PC2, PC3) sobre las 64 bandas en GEE + NumPy."""
+        ee = self.gee.ensure_ee_imported()
+        if not self.gee.is_initialized():
+            raise RuntimeError("GEE no está conectado. Pulse 'Conectar GEE' primero.")
+
+        aoi_ee = aoi.to_ee_geometry(ee)
+        area_km2 = aoi.approx_area_km2()
+        sample_scale = 100 if area_km2 > 500.0 else max(30, adaptive_summary_scale(aoi))
+
+        if log_fn:
+            log_fn(
+                f"Muestreando {n_samples} píxeles ({sample_scale} m) para PCA 64-D ({year})..."
+            )
+        emb_img, count = build_annual_mosaic(
+            ee, year, aoi_ee, check_size=True, clip_to_aoi=False
+        )
+        samp_fc = emb_img.sample(
+            region=aoi_ee,
+            scale=sample_scale,
+            numPixels=int(n_samples),
+            seed=42,
+            tileScale=4,
+        ).getInfo() or {}
+
+        rows = []
+        for feat in samp_fc.get("features", []):
+            props = feat.get("properties", {})
+            vals = [props.get(b) for b in EMBEDDING_BANDS]
+            if all(v is not None for v in vals):
+                rows.append([float(v) for v in vals])
+
+        if len(rows) < 20:
+            raise ValueError(
+                f"Muy pocos píxeles válidos para calcular PCA ({len(rows)} encontrados)."
+            )
+
+        X = np.asarray(rows, dtype=np.float64)
+        mu = X.mean(axis=0)
+        Xc = X - mu
+        _, S, Vt = np.linalg.svd(Xc, full_matrices=False)
+        denom = float(np.sum(S ** 2))
+        if denom <= 1e-12:
+            raise ValueError("La varianza total del muestreo PCA es nula.")
+
+        var_pct = [float((S[i] ** 2 / denom) * 100.0) for i in range(3)]
+        W = Vt[:3]
+        scores = Xc @ W.T
+        mins = [round(float(np.percentile(scores[:, i], 2)), 4) for i in range(3)]
+        maxs = [round(float(np.percentile(scores[:, i], 98)), 4) for i in range(3)]
+        for i in range(3):
+            if maxs[i] <= mins[i]:
+                mins[i], maxs[i] = -0.3, 0.3
+
+        if log_fn:
+            log_fn(
+                f"Proyectando PC1-PC3 en GEE (varianza acumulada: {sum(var_pct):.1f}%)..."
+            )
+        centered = emb_img.subtract(
+            ee.Image.constant(mu.tolist()).rename(EMBEDDING_BANDS)
+        )
+        unweighted_sum = ee.Reducer.sum().unweighted()
+        pcs = [
+            centered.multiply(ee.Image.constant(W[i].tolist()).rename(EMBEDDING_BANDS))
+            .reduce(unweighted_sum)
+            .rename(f"PC{i + 1}")
+            for i in range(3)
+        ]
+        pca_img = ee.Image.cat(pcs).clip(aoi_ee)
+        vis_params = {
+            "bands": ["PC1", "PC2", "PC3"],
+            "min": mins,
+            "max": maxs,
+        }
+        name = f"Embedding_{year}_PCA_PC1_PC2_PC3"
+        spec = self.gee.prepare_ee_layer_spec(
+            ee_image=pca_img,
+            vis_params=vis_params,
+            name=name,
+            aoi_rect_4326=aoi.rect_4326,
+            opacity=1.0,
+        )
+        return {
+            "layer_spec": spec,
+            "count": count,
+            "year": int(year),
+            "n_samples": len(rows),
+            "var_pct": [round(v, 2) for v in var_pct],
+            "total_var_pct": round(sum(var_pct), 2),
+        }
 
     @staticmethod
     def build_similarity_image(
