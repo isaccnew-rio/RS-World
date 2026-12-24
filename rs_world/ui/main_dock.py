@@ -18,6 +18,7 @@ from qgis.core import (
     QgsFieldProxyModel,
     QgsMapLayerProxyModel,
     QgsProject,
+    QgsRasterLayer,
     QgsRectangle,
 )
 from qgis.gui import (
@@ -54,7 +55,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from ..core.aoi_manager import AOIManager, AOIResult, CanvasRectMapTool
+from ..core.aoi_manager import AOIManager, AOIResult, CanvasRectMapTool, qgs_geom_to_2d_geojson
 from ..core.embedding_change import (
     CHANGE_METRICS,
     DEFAULT_THRESHOLDS,
@@ -81,6 +82,12 @@ from ..core.embedding_regression import (
     StationRegressionProcessor,
 )
 from ..core.gee_manager import GEEManager
+from ..core.raster_exporter import (
+    RasterExporter,
+    apply_vis_palette_to_local_raster,
+    extract_ee_layer_info,
+    is_exportable_ee_raster,
+)
 from ..core.report_exporter import export_session_html_report
 from ..core.worker import GEEWorkerThread
 
@@ -99,6 +106,7 @@ class RSWorldDock(QDockWidget):
         self.ml_proc = EmbeddingMLProcessor(self.gee)
         self.change_proc = EmbeddingChangeProcessor(self.gee)
         self.reg_proc = StationRegressionProcessor(self.gee)
+        self.exporter = RasterExporter(self.gee)
 
         self._rect_tool: Optional[CanvasRectMapTool] = None
         self._prev_map_tool = None
@@ -133,6 +141,7 @@ class RSWorldDock(QDockWidget):
         self.tabs.addTab(self._build_clustering_tab(), "4. Clustering")
         self.tabs.addTab(self._build_change_tab(), "5. Cambios")
         self.tabs.addTab(self._build_regression_tab(), "6. Estaciones ML")
+        self.tabs.addTab(self._build_export_tab(), "7. Exportar")
         root.addWidget(self.tabs)
 
         prog_row = QHBoxLayout()
@@ -180,7 +189,7 @@ class RSWorldDock(QDockWidget):
         sub.setStyleSheet("color: #38bdf8; font-size: 8.5pt;")
         sub.setWordWrap(True)
 
-        self.lbl_header_author = QLabel("Geo-DASST  •  v2.2.0")
+        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.0")
         self.lbl_header_author.setStyleSheet("color: #94a3b8; font-size: 7.9pt;")
 
         layout.addWidget(title)
@@ -695,6 +704,115 @@ class RSWorldDock(QDockWidget):
         form.addRow(self.btn_run_reg)
         return w
 
+    # ---------------- TAB 7: Exportar Ráster (GeoTIFF / Google Drive) ----------------
+    def _build_export_tab(self) -> QWidget:
+        w = QWidget()
+        layout = QVBoxLayout(w)
+        layout.setSpacing(6)
+
+        info = QLabel(
+            "Las capas en streaming de GEE no admiten 'Guardar como...' nativo de QGIS "
+            "(error 'proveedor destino'). Exporte aquí cualquier capa RS World a GeoTIFF "
+            "real comprimido (LZW) o a Google Drive para áreas extensas."
+        )
+        info.setWordWrap(True)
+        info.setStyleSheet(
+            "background-color: #eff6ff; color: #1e3a8a; padding: 6px; border-radius: 4px; font-size: 8.1pt;"
+        )
+        layout.addWidget(info)
+
+        form = QFormLayout()
+        form.setSpacing(5)
+
+        self.cmb_exp_layer = QgsMapLayerComboBox()
+        self.cmb_exp_layer.setFilters(QgsMapLayerProxyModel.RasterLayer)
+        self.cmb_exp_layer.setAllowEmptyLayer(True)
+        form.addRow("Capa RS World / GEE:", self.cmb_exp_layer)
+
+        self.cmb_exp_mode = QComboBox()
+        self.cmb_exp_mode.addItem(
+            "Datos científicos (Float32, NoData=-9999)", "raw"
+        )
+        self.cmb_exp_mode.addItem(
+            "Imagen visualizada RGBA (colores + transparencia)", "rgba"
+        )
+        form.addRow("Formato de píxel:", self.cmb_exp_mode)
+
+        dest_row = QHBoxLayout()
+        self.rb_exp_local = QRadioButton("GeoTIFF local (.tif)")
+        self.rb_exp_drive = QRadioButton("Google Drive (áreas grandes)")
+        self.rb_exp_local.setChecked(True)
+        self.exp_dest_group = QButtonGroup(self)
+        self.exp_dest_group.addButton(self.rb_exp_local, 0)
+        self.exp_dest_group.addButton(self.rb_exp_drive, 1)
+        dest_row.addWidget(self.rb_exp_local)
+        dest_row.addWidget(self.rb_exp_drive)
+        form.addRow("Destino:", dest_row)
+
+        self.spin_exp_scale = QSpinBox()
+        self.spin_exp_scale.setRange(10, 1000)
+        self.spin_exp_scale.setSingleStep(10)
+        self.spin_exp_scale.setValue(10)
+        self.spin_exp_scale.setSuffix(" m")
+        self.spin_exp_scale.setToolTip(
+            "10 m = resolución nativa de AlphaEarth Foundations. Use 20–30 m para descargas rápidas en cantones extensos."
+        )
+        form.addRow("Resolución:", self.spin_exp_scale)
+
+        self.exp_crs_widget = QgsProjectionSelectionWidget()
+        proj_crs = QgsProject.instance().crs()
+        if not proj_crs.isValid():
+            proj_crs = QgsCoordinateReferenceSystem("EPSG:4326")
+        self.exp_crs_widget.setCrs(proj_crs)
+        form.addRow("CRS de salida:", self.exp_crs_widget)
+
+        self.cmb_exp_extent = QComboBox()
+        self.cmb_exp_extent.addItem("Usar AOI activo del panel", "aoi")
+        self.cmb_exp_extent.addItem("Usar extensión propia de la capa", "layer")
+        form.addRow("Recorte:", self.cmb_exp_extent)
+        layout.addLayout(form)
+
+        self.exp_stack = QStackedWidget()
+
+        # Página 0: GeoTIFF local
+        p_loc = QWidget()
+        floc = QFormLayout(p_loc)
+        floc.setContentsMargins(0, 2, 0, 2)
+        out_row = QHBoxLayout()
+        self.edit_exp_out = QLineEdit()
+        self.edit_exp_out.setPlaceholderText("Guardar archivo .tif en...")
+        self.btn_browse_exp_out = QPushButton("...")
+        self.btn_browse_exp_out.setMaximumWidth(32)
+        out_row.addWidget(self.edit_exp_out, 1)
+        out_row.addWidget(self.btn_browse_exp_out)
+        floc.addRow("Archivo .tif:", out_row)
+        self.chk_exp_load = QCheckBox("Cargar GeoTIFF exportado en QGIS")
+        self.chk_exp_load.setChecked(True)
+        floc.addRow(self.chk_exp_load)
+        self.exp_stack.addWidget(p_loc)
+
+        # Página 1: Google Drive
+        p_drv = QWidget()
+        fdrv = QFormLayout(p_drv)
+        fdrv.setContentsMargins(0, 2, 0, 2)
+        self.edit_exp_drive_folder = QLineEdit("RS_World_Exports")
+        self.edit_exp_drive_prefix = QLineEdit()
+        self.edit_exp_drive_prefix.setPlaceholderText("Nombre automático según la capa...")
+        fdrv.addRow("Carpeta Drive:", self.edit_exp_drive_folder)
+        fdrv.addRow("Prefijo archivo:", self.edit_exp_drive_prefix)
+        self.exp_stack.addWidget(p_drv)
+
+        layout.addWidget(self.exp_stack)
+
+        self.btn_run_export = QPushButton("Exportar capa ráster")
+        self.btn_run_export.setStyleSheet(
+            "QPushButton { background-color: #0369a1; color: white; font-weight: bold; padding: 6px; border-radius: 4px; }"
+            "QPushButton:hover { background-color: #075985; }"
+        )
+        layout.addWidget(self.btn_run_export)
+        layout.addStretch(1)
+        return w
+
     def _build_log_group(self) -> QGroupBox:
         box = QGroupBox("Estado, Métricas y Resultados")
         layout = QVBoxLayout(box)
@@ -747,6 +865,7 @@ class RSWorldDock(QDockWidget):
             self.btn_run_chg,
             self.btn_rethreshold_chg,
             self.btn_run_reg,
+            self.btn_run_export,
             self.btn_connect,
             self.btn_reauth,
         )
@@ -811,6 +930,12 @@ class RSWorldDock(QDockWidget):
         self.btn_create_station_layer.clicked.connect(self._on_create_station_layer)
         self.btn_browse_reg_csv.clicked.connect(self._on_browse_reg_csv)
         self.btn_run_reg.clicked.connect(self._on_run_reg)
+
+        # Tab 7
+        self.exp_dest_group.buttonClicked[int].connect(self.exp_stack.setCurrentIndex)
+        self.cmb_exp_layer.layerChanged.connect(self._on_exp_layer_changed)
+        self.btn_browse_exp_out.clicked.connect(self._on_browse_exp_out)
+        self.btn_run_export.clicked.connect(self._on_run_export)
 
     def _init_defaults(self) -> None:
         self._on_rgb_preset_changed(self.cmb_rgb_preset.currentText())
@@ -1124,7 +1249,7 @@ class RSWorldDock(QDockWidget):
                 log_lines=lines,
                 project_id=self.edit_project_id.text().strip(),
                 aoi_label=aoi_label,
-                version="2.2.0",
+                version="2.3.0",
             )
             self._notify("Reporte HTML", f"Reporte guardado en: {path}", "success")
         except Exception as exc:
@@ -1426,3 +1551,114 @@ class RSWorldDock(QDockWidget):
             self._notify("Estaciones ML", msg, "success")
 
         self._run_async("Estaciones ML", _work, _done)
+
+    # ------------------------------------------------------------------
+    # Handlers: Tab 7 Exportar Ráster (GeoTIFF / Google Drive)
+    # ------------------------------------------------------------------
+    def _on_exp_layer_changed(self, layer) -> None:
+        if layer is not None and is_exportable_ee_raster(layer):
+            self.edit_exp_drive_prefix.setText(layer.name())
+
+    def _on_browse_exp_out(self) -> None:
+        layer = self.cmb_exp_layer.currentLayer()
+        default_name = f"{layer.name()}.tif" if layer is not None else "RS_World_Export.tif"
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Guardar capa ráster como GeoTIFF", default_name, "GeoTIFF (*.tif)"
+        )
+        if path:
+            if not path.lower().endswith(".tif"):
+                path += ".tif"
+            self.edit_exp_out.setText(path)
+
+    def _on_run_export(self) -> None:
+        try:
+            self._ensure_gee()
+            layer = self.cmb_exp_layer.currentLayer()
+            layer_info = extract_ee_layer_info(layer)
+            mode = self.cmb_exp_mode.currentData()
+            scale = float(self.spin_exp_scale.value())
+            crs_authid = self.exp_crs_widget.crs().authid() or "EPSG:4326"
+            ext_mode = self.cmb_exp_extent.currentData()
+
+            aoi_geojson = None
+            if ext_mode == "aoi":
+                aoi = self.get_current_aoi()
+                rect_4326 = aoi.rect_4326
+                if not aoi.is_bbox:
+                    aoi_geojson = qgs_geom_to_2d_geojson(aoi.geometry_4326, force_polygon=True)
+            else:
+                if layer_info.get("aoi_rect_4326"):
+                    rect_4326 = QgsRectangle(*layer_info["aoi_rect_4326"])
+                else:
+                    aoi = self.get_current_aoi()
+                    rect_4326 = aoi.rect_4326
+
+            is_local = self.rb_exp_local.isChecked()
+            out_path = self.edit_exp_out.text().strip()
+            load_after = self.chk_exp_load.isChecked()
+            drive_folder = self.edit_exp_drive_folder.text().strip() or "RS_World_Exports"
+            drive_prefix = self.edit_exp_drive_prefix.text().strip() or layer_info["name"]
+
+            if is_local and not out_path:
+                default_name = f"{layer_info['name']}.tif"
+                path, _ = QFileDialog.getSaveFileName(
+                    self, "Guardar capa ráster como GeoTIFF", default_name, "GeoTIFF (*.tif)"
+                )
+                if not path:
+                    return
+                out_path = path if path.lower().endswith(".tif") else path + ".tif"
+                self.edit_exp_out.setText(out_path)
+        except Exception as exc:
+            self._notify("Error Exportación", str(exc), "error")
+            return
+
+        if is_local:
+            def _work(log_fn):
+                return self.exporter.export_to_geotiff_payload(
+                    layer_info=layer_info,
+                    rect_4326=rect_4326,
+                    out_path=out_path,
+                    scale=scale,
+                    crs_authid=crs_authid,
+                    mode=mode,
+                    aoi_ee_geojson=aoi_geojson,
+                    log_fn=log_fn,
+                )
+
+            def _done(payload):
+                if load_after:
+                    lyr = QgsRasterLayer(payload["out_path"], payload["layer_name"], "gdal")
+                    if lyr.isValid():
+                        if payload["mode"] == "raw":
+                            apply_vis_palette_to_local_raster(lyr, payload["vis_params"])
+                        QgsProject.instance().addMapLayer(lyr)
+                msg = (
+                    f"GeoTIFF guardado: {os.path.basename(payload['out_path'])} "
+                    f"({payload['size_kb']:,.1f} KB, {payload['n_tiles']} tesela(s), "
+                    f"{payload['scale']:.0f} m, {payload['crs']}, modo {payload['mode'].upper()})"
+                )
+                self._notify("Exportación GeoTIFF", msg, "success")
+
+            self._run_async("Exportar GeoTIFF", _work, _done)
+        else:
+            def _work(log_fn):
+                return self.exporter.export_to_drive_payload(
+                    layer_info=layer_info,
+                    rect_4326=rect_4326,
+                    folder=drive_folder,
+                    file_prefix=drive_prefix,
+                    scale=scale,
+                    crs_authid=crs_authid,
+                    mode=mode,
+                    aoi_ee_geojson=aoi_geojson,
+                    log_fn=log_fn,
+                )
+
+            def _done(payload):
+                msg = (
+                    f"Tarea enviada a Google Drive: '{payload['folder']}/{payload['prefix']}.tif' "
+                    f"(ID: {payload['task_id']}). Monitoree el avance en code.earthengine.google.com → Tasks."
+                )
+                self._notify("Exportación Google Drive", msg, "success")
+
+            self._run_async("Exportar Google Drive", _work, _done)

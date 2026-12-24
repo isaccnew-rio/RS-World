@@ -161,15 +161,15 @@ def run_tests() -> None:
         cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
         assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
-        assert cfg.get("general", "version") == "2.2.0"
+        assert cfg.get("general", "version") == "2.3.0"
         assert cfg.get("general", "changelog").strip(), "metadata.txt debe incluir changelog="
         assert "Google Earth Engine" in cfg.get("general", "about")
         assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "LICENSE"))
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "README.md"))
-        print("[OK] metadata.txt (v2.2.0, changelog, externo) y archivos plugins.qgis.org verificados")
+        print("[OK] metadata.txt (v2.3.0, changelog, externo) y archivos plugins.qgis.org verificados")
 
-        # 1. Importar 'rs_world' e instanciar dock con 6 pestañas
+        # 1. Importar 'rs_world' e instanciar dock con 7 pestañas
         rs_mod = importlib.import_module("rs_world")
         gee_mod = importlib.import_module("rs_world.core.gee_manager")
         aoi_mod = importlib.import_module("rs_world.core.aoi_manager")
@@ -178,6 +178,7 @@ def run_tests() -> None:
         chg_mod = importlib.import_module("rs_world.core.embedding_change")
         reg_mod = importlib.import_module("rs_world.core.embedding_regression")
         rep_mod = importlib.import_module("rs_world.core.report_exporter")
+        exp_mod = importlib.import_module("rs_world.core.raster_exporter")
 
         assert gee_mod.bootstrap_ee_path()
         gee_mgr = gee_mod.GEEManager()
@@ -191,11 +192,11 @@ def run_tests() -> None:
         plugin.toggle_dock(True)
         dock = plugin.dock
         assert dock is not None
-        assert dock.tabs.count() == 6
+        assert dock.tabs.count() == 7
         assert dock.cmb_band_r.count() == 64
-        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.2.0"
+        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.0"
         assert "Pedro Inca" not in dock.lbl_header_author.text()
-        print("[OK] RS World v2.2.0 cargado con 6 pestañas y encabezado Geo-DASST limpio")
+        print("[OK] RS World v2.3.0 cargado con 7 pestañas y encabezado Geo-DASST limpio")
 
         # 1b. Probar GEEWorkerThread en segundo plano
         worker_mod = importlib.import_module("rs_world.core.worker")
@@ -382,6 +383,51 @@ def run_tests() -> None:
                 f"p50={st['p50']:.3f}, p95={st['p95']:.3f}, p98={st['p98']:.3f}, "
                 f"cambiado={chg_payload['changed_pct']:.2f}%"
             )
+
+            # Probar exportación GeoTIFF real (ERR-005): Float32 y RGBA en EPSG:32717
+            from osgeo import gdal
+            from qgis.core import QgsProject, QgsRasterLayer
+
+            chg_mask_layer = gee_mgr.materialize_ee_layer_spec(chg_payload["mask_spec"])
+            linfo = exp_mod.extract_ee_layer_info(chg_mask_layer)
+            exporter = exp_mod.RasterExporter(gee_mgr)
+            with tempfile.TemporaryDirectory() as tmp_exp:
+                raw_tif = os.path.join(tmp_exp, "test_raw_f32.tif")
+                rgba_tif = os.path.join(tmp_exp, "test_rgba.tif")
+                res_raw = exporter.export_to_geotiff_payload(
+                    layer_info=linfo,
+                    rect_4326=aoi_diag.rect_4326,
+                    out_path=raw_tif,
+                    scale=60.0,
+                    crs_authid="EPSG:32717",
+                    mode="raw",
+                )
+                res_rgba = exporter.export_to_geotiff_payload(
+                    layer_info=linfo,
+                    rect_4326=aoi_diag.rect_4326,
+                    out_path=rgba_tif,
+                    scale=60.0,
+                    crs_authid="EPSG:32717",
+                    mode="rgba",
+                )
+                d1 = gdal.Open(raw_tif)
+                d2 = gdal.Open(rgba_tif)
+                assert d1 is not None and d1.RasterCount == 1
+                assert gdal.GetDataTypeName(d1.GetRasterBand(1).DataType) == "Float32"
+                assert d1.GetRasterBand(1).GetNoDataValue() == -9999.0
+                assert d2 is not None and d2.RasterCount == 4
+                assert gdal.GetDataTypeName(d2.GetRasterBand(1).DataType) == "Byte"
+                d1 = d2 = None
+
+                local_lyr = QgsRasterLayer(raw_tif, "local_raw", "gdal")
+                assert local_lyr.isValid()
+                exp_mod.apply_vis_palette_to_local_raster(local_lyr, res_raw["vis_params"])
+                del local_lyr
+                print(
+                    f"[OK] Exportación GeoTIFF live OK (ERR-005 resuelto): "
+                    f"Float32={res_raw['size_kb']:.1f} KB, RGBA={res_rgba['size_kb']:.1f} KB"
+                )
+            QgsProject.instance().removeMapLayer(chg_mask_layer.id())
 
             aoi_ee = aoi_zm.to_ee_geometry(ee)
             emb24, _ = core_mod.build_annual_mosaic(ee, 2024, aoi_ee, check_size=False)

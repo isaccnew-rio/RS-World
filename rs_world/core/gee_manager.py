@@ -35,6 +35,7 @@ EE_LAYER_PROPERTY = "ee-layer"
 EE_LAYER_TYPE_PROPERTY = "ee-layer-type"
 EE_OBJECT_PROPERTY = "ee-object"
 EE_OBJECT_VIS_PROPERTY = "ee-object-vis"
+RS_AOI_RECT_PROPERTY = "rs-world-aoi-4326"
 
 
 def candidate_ee_extlibs_paths() -> List[str]:
@@ -525,6 +526,10 @@ class GEEManager:
             pass
 
         if rect_tuple is not None:
+            try:
+                layer.setCustomProperty(RS_AOI_RECT_PROPERTY, json.dumps(list(rect_tuple)))
+            except Exception:
+                pass
             self._safe_set_layer_extent(layer, QgsRectangle(*rect_tuple))
 
         if layer.renderer() is not None and opacity is not None:

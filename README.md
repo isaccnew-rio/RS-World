@@ -3,13 +3,13 @@
 ![QGIS](https://img.shields.io/badge/QGIS-3.22%2B-589632?logo=qgis&logoColor=white)
 ![License](https://img.shields.io/badge/Licencia-GPL--3.0--or--later-blue.svg)
 ![Dataset](https://img.shields.io/badge/AlphaEarth_Foundations-64--D_%7C_10m_(CC--BY_4.0)-0284c7)
-![Version](https://img.shields.io/badge/Versión-2.2.0-0f172a)
+![Version](https://img.shields.io/badge/Versión-2.3.0-0f172a)
 ![Author](https://img.shields.io/badge/Autor-Pedro_Inca_%2F_Geo--DASST-1e3a8a)
 
 **Suite GeoAI para QGIS enfocada 100 % en Google Satellite Embeddings (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL` — AlphaEarth Foundations, resolución espacial de 10 m, 64 dimensiones `A00`–`A63`).**
 
 - **Autor:** Pedro Inca / Geo-DASST (`portador001@gmail.com`)
-- **Versión:** `2.2.0`
+- **Versión:** `2.3.0`
 - **Compatibilidad:** QGIS `3.22+` (verificado en **QGIS `3.44.16-Solothurn`**)
 - **Licencia del software:** [GNU GPL v3.0 o posterior (`GPL-3.0-or-later`)](LICENSE) — requerida por compatibilidad con QGIS / PyQGIS.
 - **Licencia de los datos:** `CC-BY 4.0` (Google DeepMind / Google Earth Engine — *AlphaEarth Foundations*).
@@ -85,6 +85,7 @@ El panel **Área de Estudio (AOI)** permite definir la región de análisis medi
 | 4 | **Clustering No Supervisado** | Particionamiento automático del espacio latente 64-D con `wekaKMeans`, `wekaXMeans` (K automático) o `wekaLVQ`. | Selecciona año, algoritmo, `K` (2–20) y n.º de píxeles muestra para descubrir tipologías urbanas, agrícolas, forestales o hidrológicas sin muestras previas. |
 | 5 | **Detección de Cambios Interanual** | Deriva vectorial anual (*Annual Vector Drift*) entre $T_1$ y $T_2$: **Distancia Coseno** ($1 - \mathbf{u}_{T_1}\cdot\mathbf{u}_{T_2} \in [0,2]$) o **Distancia Euclidiana** ($\|\mathbf{u}_{T_2}-\mathbf{u}_{T_1}\|_2$) con sumas no ponderadas (sin artefactos de borde). | Compara por ejemplo `2019` vs `2024` (o `2023` vs `2024` con umbral `~0.06–0.10` o **Auto-umbral P95**), revisa `p50/p95/p98/máx`, reporta área cambiada (`ha`, `km²`, `% AOI`) y vectoriza zonas de cambio. |
 | 6 | **Estaciones en Tierra / Calidad del Aire (ML)** | Emparejamiento espacial estación–embedding con **buffer** (`0–2000 m`), validación cruzada en `scikit-learn` (**LOOCV** si $N \le 25$, **5-Fold CV** si $N > 25$) y predicción a 10 m en GEE con **SVR (RBF)**, **RidgeCV**, **Random Forest** o **Gradient Boosting**. | Basado en *Alvarez, Ulloa Vaca & Echeverria Llumipanta (2025, Quito)*. Carga tus estaciones puntuales (ej. $\text{NO}_2$, $\text{SO}_2$, $\text{PM}_{2.5}$, $\text{CO}$, $\text{O}_3$), define el campo numérico y buffer (ej. `100 m`), revisa $R^2$, RMSE, MAE y Top-5 bandas correlacionadas, exporta CSV opcional y genera el mapa continuo a 10 m. |
+| 7 | **Exportar Ráster (GeoTIFF / Google Drive)** | Deserializa el `ee.Image` almacenado en la capa y descarga GeoTIFF comprimido LZW en paralelo (`ThreadPoolExecutor`) o lanza una tarea a **Google Drive**. | Resuelve el error `proveedor destino` de QGIS (*Guardar como...* no funciona sobre capas XYZ). Elige **Float32 (`NoData=-9999`)** para análisis o **RGBA** para cartografía visual, resolución (`10–1000 m`) y CRS (ej. `EPSG:32717`). |
 
 > [!TIP]
 > **Consejo de digitalización:** En los módulos 2, 3 y 6, **RS World** lee directamente las geometrías desde el *edit buffer* de QGIS, por lo que puedes dibujar tus muestras o estaciones y ejecutar el algoritmo sin necesidad de guardar cambios previamente en disco.
@@ -99,6 +100,7 @@ El panel **Área de Estudio (AOI)** permite definir la región de análisis medi
 | `ERR-002` | `v2.0.0` | `v2.0.1` | Geometrías 3D/4D (`PolygonZ` / `ZM`) rechazadas por `ee.Geometry()` — corregido con conversión 2D. |
 | `ERR-003` | `v2.0.0–2.0.1` | `v2.1.0` | Borde rojo en **Cambios** por `.clip()` antes de `Reducer.sum()` y umbral `0.25` alto para 1 año (`2023→2024`). |
 | `ERR-004` | `v2.0.0–2.0.1` | `v2.1.0` | Congelamiento de QGIS (1–2 min) — resuelto con `QThread` + botón **Cancelar** + escala adaptativa de resúmenes. |
+| `ERR-005` | `v2.0.0–2.2.0` | `v2.3.0` | Error `proveedor destino` en QGIS *Guardar como...* sobre capas XYZ — resuelto con pestaña **`7. Exportar`** (GeoTIFF paralelo Float32/RGBA + Google Drive). |
 
 Detalle completo en [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -117,6 +119,7 @@ RS-World/
 │   ├── README.md                    # Documentación compacta incluida en el paquete
 │   ├── core/
 │   │   ├── worker.py                # Ejecución asíncrona en segundo plano (QThread)
+│   │   ├── raster_exporter.py       # Exportación paralela GeoTIFF (Float32/RGBA) y Google Drive
 │   │   ├── report_exporter.py       # Exportación de reportes HTML5 autocontenidos
 │   │   ├── gee_manager.py           # Autenticación híbrida GEE, capas XYZ y descarga GeoTIFF
 │   │   ├── aoi_manager.py           # Gestión de AOI (vista, coordenadas + CRS + dibujo, vector 2D)

@@ -3,7 +3,7 @@
 Cloud-native QGIS GeoAI plugin for **Google Satellite Embeddings** (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL` — AlphaEarth Foundations, 10 m, 64-D).
 
 - **Author:** Pedro Inca / Geo-DASST
-- **Version:** 2.2.0
+- **Version:** 2.3.0
 - **License:** GNU GPL v3.0 or later (`LICENSE`)
 - **Repository & full Spanish User Guide (PDF):** https://github.com/isaccnew-rio/RS-World
 
@@ -14,7 +14,8 @@ Cloud-native QGIS GeoAI plugin for **Google Satellite Embeddings** (`GOOGLE/SATE
 4. **Unsupervised Clustering** (`wekaKMeans`, `wekaXMeans`, `wekaLVQ`)
 5. **Multi-Year Vector-Drift Change Detection** (border-free unweighted sums & Auto-P95)
 6. **Ground-Station ML Spatial Regression** (SVR, RidgeCV, RF, GTB; LOOCV/5-Fold CV; 64-band CSV export)
-7. **Self-Contained HTML Session Reports**
+7. **Native GeoTIFF (Float32 / RGBA) & Google Drive Exporter** (parallel tiled LZW export solving QGIS `'proveedor destino'` error on XYZ layers)
+8. **Self-Contained HTML Session Reports**
 
 ## Requirements
 - QGIS 3.22+ (tested on QGIS 3.44.16)
