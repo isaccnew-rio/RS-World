@@ -15,6 +15,7 @@ ERR-008 (fondo rojo 'Clase 0' en GeoTIFF binarios multi-tesela por relleno 0 en 
 """
 
 import json
+import logging
 import math
 import os
 import re
@@ -51,6 +52,7 @@ DEFAULT_MAX_WORKERS = 2  # reduce contención concurrente HTTP 503 y timeouts de
 MAX_QUAD_SPLIT_DEPTH = 3
 _TRANSIENT_HTTP_STATUSES = (429, 500, 502, 503, 504)
 _RETRY_BACKOFF_SECS = (2.0, 5.0)
+_LOG = logging.getLogger(__name__)
 
 
 class _TileMemoryError(RuntimeError):
@@ -70,8 +72,8 @@ def _extract_gee_error(resp: requests.Response) -> str:
         msg = err.get("message")
         if msg:
             return f"GEE HTTP {resp.status_code}: {msg}"
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("Error GEE sin JSON estructurado: %s", exc)
     snippet = (resp.text or "").strip().replace("\n", " ")[:300]
     return f"GEE HTTP {resp.status_code}: {snippet or resp.reason}"
 
@@ -175,7 +177,7 @@ def apply_vis_palette_to_local_raster(layer: QgsRasterLayer, vis_params: dict) -
             return
         shader = QgsRasterShader()
         ramp = QgsColorRampShader()
-        ramp.setColorRampType(QgsColorRampShader.Exact)
+        ramp.setColorRampType(QgsColorRampShader.Type.Exact)
         ramp.setColorRampItemList(
             [QgsColorRampShader.ColorRampItem(1.0, c, "Área segmentada (1)")]
         )
@@ -211,7 +213,7 @@ def apply_vis_palette_to_local_raster(layer: QgsRasterLayer, vis_params: dict) -
         and vmin_f.is_integer()
     )
     ramp.setColorRampType(
-        QgsColorRampShader.Exact if is_discrete else QgsColorRampShader.Interpolated
+        QgsColorRampShader.Type.Exact if is_discrete else QgsColorRampShader.Type.Interpolated
     )
 
     items: List[QgsColorRampShader.ColorRampItem] = []
@@ -552,8 +554,8 @@ class RasterExporter:
             if os.path.exists(tpath):
                 try:
                     os.remove(tpath)
-                except OSError:
-                    pass
+                except OSError as exc:
+                    _LOG.debug("No se pudo eliminar tesela temporal %s: %s", tpath, exc)
             if log_fn:
                 log_fn(
                     f"  Subdividiendo tesela {tag} en 2x2 por límite de memoria GEE "

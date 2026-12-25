@@ -162,13 +162,55 @@ def run_tests() -> None:
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
         assert cfg.get("general", "author") == "Pedro Inca - Geo-DASST"
         assert "/" not in cfg.get("general", "author")
-        assert cfg.get("general", "version") == "2.3.3"
+        assert cfg.get("general", "version") == "2.3.4"
+        assert cfg.get("general", "supportsQt6") == "True"
         assert cfg.get("general", "changelog").strip(), "metadata.txt debe incluir changelog="
         assert "Google Earth Engine" in cfg.get("general", "about")
         assert cfg.get("general", "homepage") == "https://github.com/isaccnew-rio/RS-World"
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "LICENSE"))
         assert os.path.isfile(os.path.join(PLUGIN_DIR, "README.md"))
-        print("[OK] metadata.txt (v2.3.3, changelog, externo) y archivos plugins.qgis.org verificados")
+        print("[OK] metadata.txt (v2.3.4, supportsQt6, changelog, externo) y archivos plugins.qgis.org verificados")
+
+        # 0b. Auditoría estática Bandit B110/B112 y Qt6 enums sobre rs_world/
+        import ast as _ast
+        import glob as _glob
+        import re as _re
+
+        py_files = sorted(_glob.glob(os.path.join(PLUGIN_DIR, "**", "*.py"), recursive=True))
+        b110_hits = []
+        b112_hits = []
+        qt5_hits = []
+        qt5_pat = _re.compile(
+            r"\b("
+            r"Qt\.(LeftDockWidgetArea|RightDockWidgetArea|ScrollBarAsNeeded|Horizontal|CrossCursor|LeftButton|DashLine)\b|"
+            r"QTabWidget\.North\b|"
+            r"QgsMapLayerProxyModel\.(PolygonLayer|PointLayer|RasterLayer)\b|"
+            r"QgsFieldProxyModel\.Numeric\b|"
+            r"Qgis\.(Info|Success|Warning|Critical)\b|"
+            r"QgsWkbTypes\.(PolygonGeometry|PointGeometry|GeometryCollection)\b|"
+            r"QgsEditFormConfig\.(SuppressOn|SuppressOff)\b|"
+            r"QgsColorRampShader\.(Exact|Interpolated)\b|"
+            r"QLineEdit\.Normal\b|"
+            r"QMessageBox\.(Yes|No)\b"
+            r")"
+        )
+        for pf in py_files:
+            src = open(pf, encoding="utf-8").read()
+            tree = _ast.parse(src, filename=pf)
+            for node in _ast.walk(tree):
+                if isinstance(node, _ast.ExceptHandler) and len(node.body) == 1:
+                    if isinstance(node.body[0], _ast.Pass):
+                        b110_hits.append((pf, node.lineno))
+                    elif isinstance(node.body[0], _ast.Continue):
+                        b112_hits.append((pf, node.lineno))
+            for lno, line in enumerate(src.splitlines(), 1):
+                m = qt5_pat.search(line)
+                if m:
+                    qt5_hits.append((pf, lno, m.group(0)))
+        assert not b110_hits, f"Bandit B110 detectado: {b110_hits}"
+        assert not b112_hits, f"Bandit B112 detectado: {b112_hits}"
+        assert not qt5_hits, f"Enums Qt5 sin ámbito Qt6: {qt5_hits}"
+        print(f"[OK] Auditoría estática plugins.qgis.org OK ({len(py_files)} archivos: 0 B110, 0 B112, 0 Qt5 enums)")
 
         # 1. Importar 'rs_world' e instanciar dock con 7 pestañas
         rs_mod = importlib.import_module("rs_world")
@@ -195,10 +237,10 @@ def run_tests() -> None:
         assert dock is not None
         assert dock.tabs.count() == 7
         assert dock.cmb_band_r.count() == 64
-        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.3"
+        assert dock.lbl_header_author.text() == "Geo-DASST  •  v2.3.4"
         assert "Pedro Inca" not in dock.lbl_header_author.text()
         assert dock.chk_exp_crop_valid.isChecked() is True
-        print("[OK] RS World v2.3.3 cargado con 7 pestañas y encabezado Geo-DASST limpio")
+        print("[OK] RS World v2.3.4 cargado con 7 pestañas y encabezado Geo-DASST limpio")
 
         # 1a. Verificar mitigación ERR-007 y ERR-008 en RasterExporter
         assert exp_mod.MAX_TILE_PIXELS == 640_000

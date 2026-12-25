@@ -277,7 +277,8 @@ class EmbeddingChangeProcessor:
             geojson = vec_fc.getInfo()
             if geojson and geojson.get("features"):
                 out_geojson = os.path.join(
-                    tempfile.gettempdir(), f"Cambio_{year1}_{year2}.geojson"
+                    tempfile.mkdtemp(prefix="rs_world_"),
+                    f"Cambio_{year1}_{year2}.geojson",
                 )
                 with open(out_geojson, "w", encoding="utf-8") as fh:
                     json.dump(geojson, fh)

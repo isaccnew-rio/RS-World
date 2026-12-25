@@ -3,13 +3,13 @@
 ![QGIS](https://img.shields.io/badge/QGIS-3.22%2B-589632?logo=qgis&logoColor=white)
 ![License](https://img.shields.io/badge/Licencia-GPL--3.0--or--later-blue.svg)
 ![Dataset](https://img.shields.io/badge/AlphaEarth_Foundations-64--D_%7C_10m_(CC--BY_4.0)-0284c7)
-![Version](https://img.shields.io/badge/Versión-2.3.3-0f172a)
+![Version](https://img.shields.io/badge/Versión-2.3.4-0f172a)
 ![Author](https://img.shields.io/badge/Autor-Pedro_Inca_--_Geo--DASST-1e3a8a)
 
 **Suite GeoAI para QGIS enfocada 100 % en Google Satellite Embeddings (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL` — AlphaEarth Foundations, resolución espacial de 10 m, 64 dimensiones `A00`–`A63`).**
 
 - **Autor:** Pedro Inca - Geo-DASST (`portador001@gmail.com`)
-- **Versión:** `2.3.3`
+- **Versión:** `2.3.4`
 - **Compatibilidad:** QGIS `3.22+` (verificado en **QGIS `3.44.16-Solothurn`**)
 - **Licencia del software:** [GNU GPL v3.0 o posterior (`GPL-3.0-or-later`)](LICENSE) — requerida por compatibilidad con QGIS / PyQGIS.
 - **Licencia de los datos:** `CC-BY 4.0` (Google DeepMind / Google Earth Engine — *AlphaEarth Foundations*).
@@ -104,6 +104,7 @@ El panel **Área de Estudio (AOI)** permite definir la región de análisis medi
 | `ERR-006` | `v2.3.0` | `v2.3.1` | HTTP `400 Bad Request (:getPixels)` (`User memory limit exceeded.`) al exportar capas de 64 bandas a 10 m — resuelto con teselas ≤ `900,000 px`, poda por polígono AOI y subdivisión adaptativa 2×2. |
 | `ERR-007` | `v2.3.1` | `v2.3.2` | HTTP `503` (`Earth Engine memory capacity exceeded.`) y expiración de teselas XYZ (`z=16`) durante exportación — resuelto con `2` hilos, teselas ≤ `640,000 px`, reintentos con backoff (`2 s`, `5 s`) y subdivisión 2×2 ante `503` / `"capacity"`. |
 | `ERR-008` | `v2.3.0–2.3.2` | `v2.3.3` | Fondo rojo `Clase 0` en GeoTIFF binarios (`Segmentacion_*`, `Cambio_Detectado_*`) — resuelto con `unmask(-9999, False)`, `srcNodata`/`VRTNodata=-9999` en `BuildVRT`, leyenda de 1 clase (`Área segmentada (1)`), recorte automático al área válida y poda de teselas vacías. |
+| `ERR-009` | `v2.3.3` | `v2.3.4` | Escaneo `plugins.qgis.org`: Bandit `B110` (10→0), Flake8 `F811` (1→0), Qt6 enums (55→0), `supportsQt6=True`, `tempfile.mkdtemp()` y permisos ZIP `0644`. |
 
 Detalle completo en [`CHANGELOG.md`](CHANGELOG.md).
 
@@ -115,7 +116,7 @@ Detalle completo en [`CHANGELOG.md`](CHANGELOG.md).
 RS-World/
 ├── rs_world/                        # Carpeta raíz ASCII compatible con plugins.qgis.org
 │   ├── __init__.py                  # Punto de entrada classFactory y bootstrap de ee_plugin
-│   ├── metadata.txt                 # Metadatos oficiales QGIS (v2.3.3, GPL-3.0+, changelog)
+│   ├── metadata.txt                 # Metadatos oficiales QGIS (v2.3.4, GPL-3.0+, supportsQt6, changelog)
 │   ├── plugin.py                    # Integración con barra de herramientas y menú Ráster
 │   ├── icon.svg / icon.png          # Icono GeoAI 64-D
 │   ├── LICENSE                      # Licencia GNU GPL v3.0+ sin extensión
@@ -168,7 +169,7 @@ Para ejecutar la suite de verificación técnica usando el entorno Python nativo
 ## Cómo citar este software
 
 ### APA
-> Inca, P. / Geo-DASST. (2026). *RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS* (Versión 2.3.3) [Software]. GitHub. https://github.com/isaccnew-rio/RS-World
+> Inca, P. / Geo-DASST. (2026). *RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS* (Versión 2.3.4) [Software]. GitHub. https://github.com/isaccnew-rio/RS-World
 
 ### BibTeX
 ```bibtex
@@ -176,7 +177,7 @@ Para ejecutar la suite de verificación técnica usando el entorno Python nativo
   author       = {Inca, Pedro and {Geo-DASST}},
   title        = {{RS World (Remote Sensing World): Suite GeoAI para Google Satellite Embeddings en QGIS}},
   year         = {2026},
-  version      = {2.3.3},
+  version      = {2.3.4},
   url          = {https://github.com/isaccnew-rio/RS-World},
   license      = {GPL-3.0-or-later}
 }

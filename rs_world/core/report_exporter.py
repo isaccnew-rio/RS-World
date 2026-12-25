@@ -12,7 +12,7 @@ def export_session_html_report(
     log_lines: List[str],
     project_id: str = "",
     aoi_label: str = "",
-    version: str = "2.3.3",
+    version: str = "2.3.4",
 ) -> str:
     """Genera un reporte HTML5 autocontenido con las métricas y resultados de la sesión."""
     os.makedirs(os.path.dirname(os.path.abspath(out_path)) or ".", exist_ok=True)

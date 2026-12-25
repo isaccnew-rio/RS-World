@@ -11,6 +11,7 @@ Incluye:
 """
 
 import json
+import logging
 import math
 import os
 import tempfile
@@ -37,6 +38,7 @@ from .gee_manager import GEEManager
 
 EMBEDDING_COLLECTION = "GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL"
 EMBEDDING_BANDS: List[str] = [f"A{i:02d}" for i in range(64)]
+_LOG = logging.getLogger(__name__)
 
 RGB_PRESETS: Dict[str, Tuple[str, str, str]] = {
     "Contraste General (A01, A16, A09)": ("A01", "A16", "A09"),
@@ -151,7 +153,10 @@ def extract_geometries_4326(
         raise ValueError("La capa vectorial seleccionada no es válida.")
 
     gtype = layer.geometryType()
-    if gtype not in (QgsWkbTypes.PolygonGeometry, QgsWkbTypes.PointGeometry):
+    if gtype not in (
+        QgsWkbTypes.GeometryType.PolygonGeometry,
+        QgsWkbTypes.GeometryType.PointGeometry,
+    ):
         raise ValueError("La capa vectorial debe ser de tipo Polígono o Punto.")
 
     crs_src = layer.crs()
@@ -174,7 +179,7 @@ def extract_geometries_4326(
         geojsons.append(
             qgs_geom_to_2d_geojson(
                 geom_copy,
-                force_polygon=(gtype == QgsWkbTypes.PolygonGeometry),
+                force_polygon=(gtype == QgsWkbTypes.GeometryType.PolygonGeometry),
             )
         )
 
@@ -184,7 +189,7 @@ def extract_geometries_4326(
             "sobre la vista previa RGB del embedding."
         )
 
-    kind = "polygon" if gtype == QgsWkbTypes.PolygonGeometry else "point"
+    kind = "polygon" if gtype == QgsWkbTypes.GeometryType.PolygonGeometry else "point"
     return geojsons, kind
 
 
@@ -232,8 +237,8 @@ def _activate_digitizing(
             iface.setActiveLayer(layer)
             if iface.actionAddFeature() is not None:
                 iface.actionAddFeature().trigger()
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("No se pudo activar la herramienta de digitalización: %s", exc)
 
 
 def create_single_class_sample_layer(
@@ -256,7 +261,7 @@ def create_single_class_sample_layer(
     layer.setDefaultValueDefinition(1, QgsDefaultValue(f"'{escaped}'"))
 
     form_cfg = layer.editFormConfig()
-    form_cfg.setSuppress(QgsEditFormConfig.SuppressOn)
+    form_cfg.setSuppress(QgsEditFormConfig.FeatureFormSuppress.SuppressOn)
     layer.setEditFormConfig(form_cfg)
 
     style_training_layer(layer, color_hex)
@@ -277,7 +282,7 @@ def create_multiclass_template_layer(
         raise RuntimeError("No se pudo crear la capa plantilla multiclase.")
 
     form_cfg = layer.editFormConfig()
-    form_cfg.setSuppress(QgsEditFormConfig.SuppressOff)
+    form_cfg.setSuppress(QgsEditFormConfig.FeatureFormSuppress.SuppressOff)
     layer.setEditFormConfig(form_cfg)
 
     style_training_layer(layer, "#0284c7")
@@ -298,7 +303,7 @@ def create_station_template_layer(
         raise RuntimeError("No se pudo crear la capa plantilla de estaciones.")
 
     form_cfg = layer.editFormConfig()
-    form_cfg.setSuppress(QgsEditFormConfig.SuppressOff)
+    form_cfg.setSuppress(QgsEditFormConfig.FeatureFormSuppress.SuppressOff)
     layer.setEditFormConfig(form_cfg)
 
     style_training_layer(layer, "#f97316")
@@ -706,7 +711,8 @@ class EmbeddingCoreProcessor:
             geojson = vec_fc.getInfo()
             if geojson and geojson.get("features"):
                 out_geojson = os.path.join(
-                    tempfile.gettempdir(), f"Segmentacion_{safe_cls}_{year}.geojson"
+                    tempfile.mkdtemp(prefix="rs_world_"),
+                    f"Segmentacion_{safe_cls}_{year}.geojson",
                 )
                 with open(out_geojson, "w", encoding="utf-8") as fh:
                     json.dump(geojson, fh)

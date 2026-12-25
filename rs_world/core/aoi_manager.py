@@ -56,10 +56,10 @@ def qgs_geom_to_2d_geojson(geom: QgsGeometry, force_polygon: bool = False) -> di
 
     flat_type = QgsWkbTypes.flatType(g.wkbType())
     if force_polygon and (
-        g.type() != QgsWkbTypes.PolygonGeometry
-        or flat_type == QgsWkbTypes.GeometryCollection
+        g.type() != QgsWkbTypes.GeometryType.PolygonGeometry
+        or flat_type == QgsWkbTypes.Type.GeometryCollection
     ):
-        g = g.convertToType(QgsWkbTypes.PolygonGeometry, True)
+        g = g.convertToType(QgsWkbTypes.GeometryType.PolygonGeometry, True)
 
     geojson = json.loads(g.asJson())
     if "coordinates" in geojson:
@@ -164,17 +164,17 @@ class CanvasRectMapTool(QgsMapTool):
     def __init__(self, canvas) -> None:
         super().__init__(canvas)
         self.canvas = canvas
-        self.rubber_band = QgsRubberBand(canvas, QgsWkbTypes.PolygonGeometry)
+        self.rubber_band = QgsRubberBand(canvas, QgsWkbTypes.GeometryType.PolygonGeometry)
         self.rubber_band.setColor(QColor(249, 115, 22, 220))
         self.rubber_band.setFillColor(QColor(249, 115, 22, 45))
         self.rubber_band.setWidth(2)
         self._start_point: Optional[QgsPointXY] = None
         self._end_point: Optional[QgsPointXY] = None
         self._is_drawing = False
-        self.setCursor(Qt.CrossCursor)
+        self.setCursor(Qt.CursorShape.CrossCursor)
 
     def canvasPressEvent(self, event) -> None:
-        if event.button() != Qt.LeftButton:
+        if event.button() != Qt.MouseButton.LeftButton:
             return
         self._start_point = self.toMapCoordinates(event.pos())
         self._end_point = self._start_point
@@ -188,23 +188,23 @@ class CanvasRectMapTool(QgsMapTool):
         self._update_rubber_band()
 
     def canvasReleaseEvent(self, event) -> None:
-        if event.button() != Qt.LeftButton or not self._is_drawing:
+        if event.button() != Qt.MouseButton.LeftButton or not self._is_drawing:
             return
         self._end_point = self.toMapCoordinates(event.pos())
         self._is_drawing = False
         rect = QgsRectangle(self._start_point, self._end_point)
         rect.normalize()
-        self.rubber_band.reset(QgsWkbTypes.PolygonGeometry)
+        self.rubber_band.reset(QgsWkbTypes.GeometryType.PolygonGeometry)
         if not rect.isEmpty() and rect.width() > 0 and rect.height() > 0:
             crs = self.canvas.mapSettings().destinationCrs()
             self.rectangle_drawn.emit(rect, crs)
 
     def deactivate(self) -> None:
-        self.rubber_band.reset(QgsWkbTypes.PolygonGeometry)
+        self.rubber_band.reset(QgsWkbTypes.GeometryType.PolygonGeometry)
         super().deactivate()
 
     def _update_rubber_band(self) -> None:
-        self.rubber_band.reset(QgsWkbTypes.PolygonGeometry)
+        self.rubber_band.reset(QgsWkbTypes.GeometryType.PolygonGeometry)
         if self._start_point is None or self._end_point is None:
             return
         rect = QgsRectangle(self._start_point, self._end_point)
@@ -300,7 +300,7 @@ class AOIManager:
         """Crea un AOI uniendo polígonos de una capa vectorial de QGIS."""
         if layer is None or not layer.isValid():
             raise ValueError("La capa vectorial seleccionada no es válida.")
-        if layer.geometryType() != QgsWkbTypes.PolygonGeometry:
+        if layer.geometryType() != QgsWkbTypes.GeometryType.PolygonGeometry:
             raise ValueError(
                 "La capa vectorial del área de estudio debe ser de tipo Polígono."
             )
@@ -368,7 +368,7 @@ class AOIManager:
                 sym_layer.setFillColor(QColor(249, 115, 22, 25))
                 sym_layer.setStrokeColor(QColor(249, 115, 22, 255))
                 sym_layer.setStrokeWidth(0.9)
-                sym_layer.setStrokeStyle(Qt.DashLine)
+                sym_layer.setStrokeStyle(Qt.PenStyle.DashLine)
 
         QgsProject.instance().addMapLayer(layer)
 

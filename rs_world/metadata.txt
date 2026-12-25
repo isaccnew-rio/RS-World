@@ -2,7 +2,7 @@
 name=RS World (Remote Sensing World)
 qgisMinimumVersion=3.22
 description=Cloud-native GeoAI suite for Google Satellite Embeddings (AlphaEarth Foundations, 10 m, 64-D): PCA/RGB exploration, similarity search, low-shot classification with OA/Kappa/F1 validation, clustering, change detection, ground-station ML regression, HTML reports, and native GeoTIFF/Drive export.
-version=2.3.3
+version=2.3.4
 author=Pedro Inca - Geo-DASST
 email=portador001@gmail.com
 about=RS World (Remote Sensing World) integrates 7 modules on Google Satellite Embeddings (GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL - AlphaEarth Foundations, 10 m, 64-D): (1) Semantic RGB & automatic SVD-PCA (PC1-PC3) explorer, (2) Similarity search & environmental analogs (cosine, multi-prototype, Euclidean), (3) Low-shot supervised classification (Random Forest, k-NN, Gradient Boosting, CART) with 70/30 holdout accuracy assessment (OA, Kappa, PA, UA, F1), (4) Unsupervised clustering (K-Means, X-Means, LVQ), (5) Multi-year vector-drift change detection with border-free unweighted sums and Auto-P95 thresholding, (6) Ground-station ML spatial regression (SVR, RidgeCV, RF, GTB; LOOCV/5-Fold R2/RMSE/MAE; CSV export), and (7) Native GeoTIFF (parallel tiled Float32 NoData=-9999 or RGBA) & Google Drive exporter (solving QGIS 'proveedor destino' error on streamed XYZ layers), plus 1-click self-contained HTML session reports. External service & dependencies: Connects to the Google Earth Engine API (requires a Google Earth Engine account and Google Cloud Project ID). Uses pure Python packages only (earthengine-api reused from ee_plugin or installed via pip, plus numpy, scikit-learn, and standard QGIS PyQt5/GDAL). Licensed under GNU GPL v3.0+.
@@ -15,7 +15,9 @@ icon=icon.png
 experimental=False
 deprecated=False
 hasProcessingProvider=no
+supportsQt6=True
 changelog=
+  2.3.4 - Full plugins.qgis.org security, quality, and Qt6 compliance (ERR-009): fixed all 10 Bandit B110 (try/except/pass) findings using logging.debug(), eliminated Flake8 F811 (ee redefinition), migrated all 55 Qt5/QGIS unscoped enums to Qt6-compatible scoped enums, hardened temporary GeoJSON creation with tempfile.mkdtemp(), and enabled supportsQt6=True.
   2.3.3 - Fixed solid red 'Clase 0' background artifact on binary mask exports (ERR-008) by using unmask(-9999, sameFootprint=False) in GEE, setting srcNodata/VRTNodata in GDAL BuildVRT, and using a single-class legend ('Área segmentada (1)'). Added automatic bounding-box tightening and empty-tile pruning so segmented/change masks export only the detected area (faster and smaller).
   2.3.2 - Mitigated GEE HTTP 503 ('Earth Engine memory capacity exceeded.', ERR-007) and concurrent XYZ tile timeouts during GeoTIFF export by lowering concurrency to 2 workers and tile cap to 640,000 px (~800x800 px), adding exponential backoff retries (2 s, 5 s) for transient HTTP 429/500/502/503/504 errors, and triggering 2x2 quad-split on persistent HTTP 503 capacity errors.
   2.3.1 - Fixed HTTP 400 Bad Request ('User memory limit exceeded.', ERR-006) on 10 m GeoTIFF exports of 64-band derived layers by capping tiles at 900,000 px (~950x950 px), pruning exterior polygon tiles, adding automatic recursive 2x2 quad-split fallback, and surfacing readable GEE error messages.

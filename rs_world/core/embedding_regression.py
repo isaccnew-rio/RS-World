@@ -10,6 +10,7 @@ Remote Sensing, 17(20), 3472. https://doi.org/10.3390/rs17203472
 
 import csv
 import json
+import logging
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
@@ -47,6 +48,7 @@ REGRESSION_MODELS: Dict[str, str] = {
     "rf": "Random Forest Regressor (smileRandomForest)",
     "gtb": "Gradient Boosting Regressor (smileGradientTreeBoost)",
 }
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -207,8 +209,8 @@ class StationRegressionProcessor:
         if layer is None or not layer.isValid():
             raise ValueError("La capa de estaciones no es válida.")
         if layer.geometryType() not in (
-            QgsWkbTypes.PointGeometry,
-            QgsWkbTypes.PolygonGeometry,
+            QgsWkbTypes.GeometryType.PointGeometry,
+            QgsWkbTypes.GeometryType.PolygonGeometry,
         ):
             raise ValueError("La capa de estaciones debe ser de tipo Punto o Polígono.")
         if not target_field or layer.fields().indexOf(target_field) < 0:
@@ -236,7 +238,8 @@ class StationRegressionProcessor:
             raw_val = feat.attribute(target_field)
             try:
                 val = float(raw_val)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError) as exc:
+                _LOG.debug("Valor no numérico omitido en estación %d: %s", idx, exc)
                 continue
             if not np.isfinite(val):
                 continue
@@ -261,9 +264,11 @@ class StationRegressionProcessor:
                     "value": val,
                     "geojson": qgs_geom_to_2d_geojson(
                         geom_copy,
-                        force_polygon=(layer.geometryType() == QgsWkbTypes.PolygonGeometry),
+                        force_polygon=(
+                            layer.geometryType() == QgsWkbTypes.GeometryType.PolygonGeometry
+                        ),
                     ),
-                    "is_point": layer.geometryType() == QgsWkbTypes.PointGeometry,
+                    "is_point": layer.geometryType() == QgsWkbTypes.GeometryType.PointGeometry,
                 }
             )
 

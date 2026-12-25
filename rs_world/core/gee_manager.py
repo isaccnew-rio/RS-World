@@ -2,7 +2,9 @@
 """Gestión de conexión a Google Earth Engine, carga de capas XYZ y descarga GeoTIFF."""
 
 import http.server
+import importlib
 import json
+import logging
 import math
 import os
 import site
@@ -30,6 +32,7 @@ SETTINGS_ORG = "GeoDASST"
 SETTINGS_APP = "GeeLstEmbedding"
 SETTINGS_PROJECT_KEY = "project_id"
 AUTH_TIMEOUT_SECONDS = 300
+_LOG = logging.getLogger(__name__)
 
 EE_LAYER_PROPERTY = "ee-layer"
 EE_LAYER_TYPE_PROPERTY = "ee-layer-type"
@@ -49,8 +52,8 @@ def candidate_ee_extlibs_paths() -> List[str]:
                     settings_dir, "python", "plugins", "ee_plugin", "extlibs"
                 )
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.debug("No se pudo obtener qgisSettingsDirPath: %s", exc)
 
     appdata = os.environ.get("APPDATA", "")
     if appdata:
@@ -86,20 +89,19 @@ def candidate_ee_extlibs_paths() -> List[str]:
 def bootstrap_ee_path() -> bool:
     """Asegura que la librería `ee` sea importable (reutilizando ee_plugin/extlibs si hace falta)."""
     try:
-        import ee  # noqa: F401
-
+        importlib.import_module("ee")
         return True
-    except ImportError:
-        pass
+    except ImportError as exc:
+        _LOG.debug("ee no disponible en sys.path inicial: %s", exc)
 
     for extlibs in candidate_ee_extlibs_paths():
         if os.path.isdir(extlibs):
             site.addsitedir(extlibs)
             try:
-                import ee  # noqa: F401
-
+                importlib.import_module("ee")
                 return True
-            except ImportError:
+            except ImportError as exc:
+                _LOG.debug("No se pudo importar ee desde %s: %s", extlibs, exc)
                 continue
 
     return False
@@ -153,8 +155,8 @@ class GEEManager:
             if os.path.isfile(path):
                 with open(path, "r", encoding="utf-8") as fh:
                     return json.load(fh)
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("No se pudo leer credenciales JSON de GEE: %s", exc)
         return {}
 
     def get_saved_project(self) -> str:
@@ -185,8 +187,8 @@ class GEEManager:
                 if data.get("project") != clean_id:
                     data["project"] = clean_id
                     ee.oauth.write_private_json(creds_path, data)
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("No se pudo sincronizar project_id en credenciales GEE: %s", exc)
 
     @property
     def current_project(self) -> str:
@@ -373,7 +375,7 @@ class GEEManager:
                 "Google Cloud Project ID",
                 "Ingrese su Google Cloud Project ID registrado en Earth Engine:\n"
                 "(Ejemplo: ee-miusuario o mi-proyecto-gee)",
-                QLineEdit.Normal,
+                QLineEdit.EchoMode.Normal,
                 "",
             )
             if not ok or not text.strip():
@@ -387,10 +389,10 @@ class GEEManager:
                     "Iniciar sesión en GEE",
                     "Se abrirá su navegador para autorizar su cuenta de Google Earth Engine.\n\n"
                     "¿Desea continuar?",
-                    QMessageBox.Yes | QMessageBox.No,
-                    QMessageBox.Yes,
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.Yes,
                 )
-                if reply != QMessageBox.Yes:
+                if reply != QMessageBox.StandardButton.Yes:
                     return False, "Inicio de sesión cancelado."
             try:
                 self._authenticate_localhost(parent_widget=parent_widget)
@@ -432,8 +434,8 @@ class GEEManager:
             xform = QgsCoordinateTransform(crs_src, crs_dst, QgsProject.instance())
             rect_3857 = xform.transformBoundingBox(rect_4326)
             layer.setExtent(rect_3857)
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("No se pudo establecer la extensión de la capa XYZ: %s", exc)
 
     def _find_existing_ee_layer(self, name: str) -> Optional[QgsMapLayer]:
         for layer in QgsProject.instance().mapLayersByName(name):
@@ -449,12 +451,12 @@ class GEEManager:
         layer.setCustomProperty(EE_LAYER_TYPE_PROPERTY, "raster")
         try:
             layer.setCustomProperty(EE_OBJECT_PROPERTY, ee.serializer.toJSON(ee_image))
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("No se pudo serializar ee_image: %s", exc)
         try:
             layer.setCustomProperty(EE_OBJECT_VIS_PROPERTY, json.dumps(vis_params or {}))
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("No se pudo serializar vis_params: %s", exc)
 
     def prepare_ee_layer_spec(
         self,
@@ -522,14 +524,14 @@ class GEEManager:
             layer.setCustomProperty(EE_OBJECT_PROPERTY, serialized)
         try:
             layer.setCustomProperty(EE_OBJECT_VIS_PROPERTY, json.dumps(vis_params))
-        except Exception:
-            pass
+        except Exception as exc:
+            _LOG.debug("No se pudo guardar vis_params en la capa: %s", exc)
 
         if rect_tuple is not None:
             try:
                 layer.setCustomProperty(RS_AOI_RECT_PROPERTY, json.dumps(list(rect_tuple)))
-            except Exception:
-                pass
+            except Exception as exc:
+                _LOG.debug("No se pudo guardar extensión AOI en la capa: %s", exc)
             self._safe_set_layer_extent(layer, QgsRectangle(*rect_tuple))
 
         if layer.renderer() is not None and opacity is not None:

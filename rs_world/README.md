@@ -3,7 +3,7 @@
 Cloud-native QGIS GeoAI plugin for **Google Satellite Embeddings** (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL` — AlphaEarth Foundations, 10 m, 64-D).
 
 - **Author:** Pedro Inca - Geo-DASST
-- **Version:** 2.3.3
+- **Version:** 2.3.4
 - **License:** GNU GPL v3.0 or later (`LICENSE`)
 - **Repository & full Spanish User Guide (PDF):** https://github.com/isaccnew-rio/RS-World
 

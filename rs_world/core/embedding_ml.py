@@ -88,8 +88,8 @@ def _extract_labeled_features_4326(
     if layer is None or not layer.isValid():
         raise ValueError("La capa de entrenamiento multiclase no es válida.")
     if layer.geometryType() not in (
-        QgsWkbTypes.PolygonGeometry,
-        QgsWkbTypes.PointGeometry,
+        QgsWkbTypes.GeometryType.PolygonGeometry,
+        QgsWkbTypes.GeometryType.PointGeometry,
     ):
         raise ValueError("La capa de entrenamiento debe ser de tipo Polígono o Punto.")
     if not class_field or layer.fields().indexOf(class_field) < 0:
@@ -122,7 +122,9 @@ def _extract_labeled_features_4326(
             (
                 qgs_geom_to_2d_geojson(
                     geom_copy,
-                    force_polygon=(layer.geometryType() == QgsWkbTypes.PolygonGeometry),
+                    force_polygon=(
+                        layer.geometryType() == QgsWkbTypes.GeometryType.PolygonGeometry
+                    ),
                 ),
                 label,
             )

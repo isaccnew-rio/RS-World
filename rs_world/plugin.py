@@ -45,7 +45,7 @@ class GeeLstEmbeddingPlugin:
         if self.dock is None:
             self.dock = RSWorldDock(self.iface, parent=self.iface.mainWindow())
             self.dock.visibilityChanged.connect(self._on_dock_visibility_changed)
-            self.iface.addDockWidget(Qt.RightDockWidgetArea, self.dock)
+            self.iface.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.dock)
         return self.dock
 
     def _on_dock_visibility_changed(self, visible: bool) -> None:

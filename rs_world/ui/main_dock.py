@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
 """Panel acoplable (QDockWidget) de RS World (Remote Sensing World) — 100 % Satellite Embeddings.
 
-v2.3.3:
+v2.3.4:
 - Ejecución asíncrona en segundo plano (QThread) para evitar que QGIS se congele.
-- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.3`.
+- Encabezado limpio mostrando únicamente `Geo-DASST  •  v2.3.4`.
 - Pestaña 5 (Cambios) con umbrales calibrados (0.08 coseno / 0.35 euclidiana) y auto-umbral P95.
 """
 
@@ -99,7 +99,9 @@ class RSWorldDock(QDockWidget):
         super().__init__("RS World (Remote Sensing World)", parent)
         self.iface = iface
         self.setObjectName("RSWorldDock")
-        self.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
+        self.setAllowedAreas(
+            Qt.DockWidgetArea.LeftDockWidgetArea | Qt.DockWidgetArea.RightDockWidgetArea
+        )
 
         self.gee = GEEManager()
         self.core_proc = EmbeddingCoreProcessor(self.gee)
@@ -122,7 +124,7 @@ class RSWorldDock(QDockWidget):
     def _build_ui(self) -> None:
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
 
         container = QWidget()
         root = QVBoxLayout(container)
@@ -134,7 +136,7 @@ class RSWorldDock(QDockWidget):
         root.addWidget(self._build_aoi_group())
 
         self.tabs = QTabWidget()
-        self.tabs.setTabPosition(QTabWidget.North)
+        self.tabs.setTabPosition(QTabWidget.TabPosition.North)
         self.tabs.addTab(self._build_rgb_tab(), "1. RGB")
         self.tabs.addTab(self._build_similarity_tab(), "2. Similitud")
         self.tabs.addTab(self._build_supervised_tab(), "3. Clasificar")
@@ -189,7 +191,7 @@ class RSWorldDock(QDockWidget):
         sub.setStyleSheet("color: #38bdf8; font-size: 8.5pt;")
         sub.setWordWrap(True)
 
-        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.3")
+        self.lbl_header_author = QLabel("Geo-DASST  •  v2.3.4")
         self.lbl_header_author.setStyleSheet("color: #94a3b8; font-size: 7.9pt;")
 
         layout.addWidget(title)
@@ -297,7 +299,7 @@ class RSWorldDock(QDockWidget):
         lv.setContentsMargins(0, 2, 0, 2)
         lv.setSpacing(4)
         self.cmb_aoi_layer = QgsMapLayerComboBox()
-        self.cmb_aoi_layer.setFilters(QgsMapLayerProxyModel.PolygonLayer)
+        self.cmb_aoi_layer.setFilters(QgsMapLayerProxyModel.Filter.PolygonLayer)
         self.cmb_aoi_layer.setAllowEmptyLayer(True)
         lv.addWidget(self.cmb_aoi_layer)
         self.chk_aoi_selected = QCheckBox("Usar solo entidades seleccionadas")
@@ -424,7 +426,8 @@ class RSWorldDock(QDockWidget):
 
         self.cmb_sim_layer = QgsMapLayerComboBox()
         self.cmb_sim_layer.setFilters(
-            QgsMapLayerProxyModel.PolygonLayer | QgsMapLayerProxyModel.PointLayer
+            QgsMapLayerProxyModel.Filter.PolygonLayer
+            | QgsMapLayerProxyModel.Filter.PointLayer
         )
         self.cmb_sim_layer.setAllowEmptyLayer(True)
         form.addRow("Capa de muestras:", self.cmb_sim_layer)
@@ -439,7 +442,7 @@ class RSWorldDock(QDockWidget):
         form.addRow("Métrica:", self.cmb_sim_metric)
 
         thr_row = QHBoxLayout()
-        self.slider_sim_thr = QSlider(Qt.Horizontal)
+        self.slider_sim_thr = QSlider(Qt.Orientation.Horizontal)
         self.slider_sim_thr.setRange(0, 100)
         self.slider_sim_thr.setValue(82)
         self.spin_sim_thr = QDoubleSpinBox()
@@ -495,7 +498,8 @@ class RSWorldDock(QDockWidget):
 
         self.cmb_clf_layer = QgsMapLayerComboBox()
         self.cmb_clf_layer.setFilters(
-            QgsMapLayerProxyModel.PolygonLayer | QgsMapLayerProxyModel.PointLayer
+            QgsMapLayerProxyModel.Filter.PolygonLayer
+            | QgsMapLayerProxyModel.Filter.PointLayer
         )
         self.cmb_clf_layer.setAllowEmptyLayer(True)
         form.addRow("Capa entrenamiento:", self.cmb_clf_layer)
@@ -601,7 +605,7 @@ class RSWorldDock(QDockWidget):
         form.addRow("Métrica de cambio:", self.cmb_chg_metric)
 
         cthr_row = QHBoxLayout()
-        self.slider_chg_thr = QSlider(Qt.Horizontal)
+        self.slider_chg_thr = QSlider(Qt.Orientation.Horizontal)
         self.slider_chg_thr.setRange(1, 200)
         self.slider_chg_thr.setValue(8)
         self.spin_chg_thr = QDoubleSpinBox()
@@ -656,13 +660,14 @@ class RSWorldDock(QDockWidget):
 
         self.cmb_reg_layer = QgsMapLayerComboBox()
         self.cmb_reg_layer.setFilters(
-            QgsMapLayerProxyModel.PointLayer | QgsMapLayerProxyModel.PolygonLayer
+            QgsMapLayerProxyModel.Filter.PointLayer
+            | QgsMapLayerProxyModel.Filter.PolygonLayer
         )
         self.cmb_reg_layer.setAllowEmptyLayer(True)
         form.addRow("Capa estaciones:", self.cmb_reg_layer)
 
         self.cmb_reg_field = QgsFieldComboBox()
-        self.cmb_reg_field.setFilters(QgsFieldProxyModel.Numeric)
+        self.cmb_reg_field.setFilters(QgsFieldProxyModel.Filter.Numeric)
         form.addRow("Variable (campo):", self.cmb_reg_field)
 
         self.chk_reg_selected = QCheckBox("Usar solo estaciones seleccionadas")
@@ -725,7 +730,7 @@ class RSWorldDock(QDockWidget):
         form.setSpacing(5)
 
         self.cmb_exp_layer = QgsMapLayerComboBox()
-        self.cmb_exp_layer.setFilters(QgsMapLayerProxyModel.RasterLayer)
+        self.cmb_exp_layer.setFilters(QgsMapLayerProxyModel.Filter.RasterLayer)
         self.cmb_exp_layer.setAllowEmptyLayer(True)
         form.addRow("Capa RS World / GEE:", self.cmb_exp_layer)
 
@@ -990,13 +995,13 @@ class RSWorldDock(QDockWidget):
         if self.iface is None or self.iface.messageBar() is None:
             return
         lvl_map = {
-            "info": Qgis.Info,
-            "success": Qgis.Success,
-            "warning": Qgis.Warning,
-            "error": Qgis.Critical,
+            "info": Qgis.MessageLevel.Info,
+            "success": Qgis.MessageLevel.Success,
+            "warning": Qgis.MessageLevel.Warning,
+            "error": Qgis.MessageLevel.Critical,
         }
         self.iface.messageBar().pushMessage(
-            title, message, level=lvl_map.get(level, Qgis.Info), duration=6
+            title, message, level=lvl_map.get(level, Qgis.MessageLevel.Info), duration=6
         )
 
     def _set_busy(self, busy: bool, cancellable: bool = False) -> None:
@@ -1259,7 +1264,7 @@ class RSWorldDock(QDockWidget):
                 log_lines=lines,
                 project_id=self.edit_project_id.text().strip(),
                 aoi_label=aoi_label,
-                version="2.3.3",
+                version="2.3.4",
             )
             self._notify("Reporte HTML", f"Reporte guardado en: {path}", "success")
         except Exception as exc:
