@@ -4,11 +4,11 @@
 ![License](https://img.shields.io/badge/Licencia-GPL--3.0--or--later-blue.svg)
 ![Dataset](https://img.shields.io/badge/AlphaEarth_Foundations-64--D_%7C_10m_(CC--BY_4.0)-0284c7)
 ![Version](https://img.shields.io/badge/Versión-2.3.3-0f172a)
-![Author](https://img.shields.io/badge/Autor-Pedro_Inca_%2F_Geo--DASST-1e3a8a)
+![Author](https://img.shields.io/badge/Autor-Pedro_Inca_--_Geo--DASST-1e3a8a)
 
 **Suite GeoAI para QGIS enfocada 100 % en Google Satellite Embeddings (`GOOGLE/SATELLITE_EMBEDDING/V1/ANNUAL` — AlphaEarth Foundations, resolución espacial de 10 m, 64 dimensiones `A00`–`A63`).**
 
-- **Autor:** Pedro Inca / Geo-DASST (`portador001@gmail.com`)
+- **Autor:** Pedro Inca - Geo-DASST (`portador001@gmail.com`)
 - **Versión:** `2.3.3`
 - **Compatibilidad:** QGIS `3.22+` (verificado en **QGIS `3.44.16-Solothurn`**)
 - **Licencia del software:** [GNU GPL v3.0 o posterior (`GPL-3.0-or-later`)](LICENSE) — requerida por compatibilidad con QGIS / PyQGIS.

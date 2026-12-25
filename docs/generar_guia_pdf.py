@@ -336,7 +336,7 @@ def build_pdf():
             topMargin=1.95 * cm,
             bottomMargin=1.85 * cm,
             title="Guía de Usuario — RS World (Remote Sensing World) v2.3.3",
-            author="Pedro Inca / Geo-DASST",
+            author="Pedro Inca - Geo-DASST",
         )
         story = []
 
@@ -369,7 +369,7 @@ def build_pdf():
             [
                 [Paragraph("<font color='#7DD3FC'><b>Versión del plugin</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>v2.3.3 (QGIS 3.22+ / probado en 3.44.16)</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Organización</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>Geo-DASST</font>", styles["cell"])],
-                [Paragraph("<font color='#7DD3FC'><b>Autor</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>Pedro Inca / Geo-DASST (portador001@gmail.com)</font>", styles["cell"])],
+                [Paragraph("<font color='#7DD3FC'><b>Autor</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>Pedro Inca - Geo-DASST (portador001@gmail.com)</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Repositorio oficial</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>https://github.com/isaccnew-rio/RS-World</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Licencia software / datos</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>GNU GPL v3.0+  /  AlphaEarth Foundations CC-BY 4.0</font>", styles["cell"])],
                 [Paragraph("<font color='#7DD3FC'><b>Fecha de edición</b></font>", styles["cell"]), Paragraph("<font color='#F8FAFC'>Diciembre 2026</font>", styles["cell"])],

@@ -160,7 +160,8 @@ def run_tests() -> None:
         cfg = configparser.ConfigParser()
         cfg.read(os.path.join(PLUGIN_DIR, "metadata.txt"), encoding="utf-8")
         assert cfg.get("general", "name") == "RS World (Remote Sensing World)"
-        assert cfg.get("general", "author") == "Pedro Inca / Geo-DASST"
+        assert cfg.get("general", "author") == "Pedro Inca - Geo-DASST"
+        assert "/" not in cfg.get("general", "author")
         assert cfg.get("general", "version") == "2.3.3"
         assert cfg.get("general", "changelog").strip(), "metadata.txt debe incluir changelog="
         assert "Google Earth Engine" in cfg.get("general", "about")
